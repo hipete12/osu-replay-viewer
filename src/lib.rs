@@ -1,4 +1,8 @@
-//! osu! replay viewer — library crate (file formats, gameplay simulation, analysis).
+//! osu! replay viewer — library crate (file formats, gameplay simulation, analysis, services).
 
 pub mod analysis;
+pub mod api;
+pub mod audio;
+pub mod library;
 pub mod osu;
+pub mod settings;
