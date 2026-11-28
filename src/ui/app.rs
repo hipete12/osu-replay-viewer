@@ -146,6 +146,10 @@ pub struct App {
     /// Forced vertical scroll offset for the current page (screenshot hook only).
     pub debug_scroll: Option<f32>,
     debug_done: Arc<std::sync::atomic::AtomicBool>,
+    /// Result of the last Settings → Online "Test connection".
+    pub api_test: Option<Result<(), String>>,
+    /// Credential fields being edited in Settings → Online.
+    pub credential_edit: (String, String),
 }
 
 const SESSION_COLOURS: [Color32; 6] = [theme::PINK, theme::BLUE, theme::YELLOW, theme::GREEN_LIGHT, theme::ORANGE, theme::PURPLE];
@@ -188,6 +192,8 @@ impl App {
             debug_requested: false,
             debug_scroll: None,
             debug_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            api_test: None,
+            credential_edit: Default::default(),
         };
         // Refresh the beatmap index in the background (incremental, cheap when nothing changed).
         app.library.scan(app.settings.songs_folders.clone(), app.settings.lazer_folder.clone());
@@ -399,9 +405,9 @@ impl App {
             return;
         }
         let why = if !ApiClient::has_credentials() {
-            "Beatmap not found locally. Add your osu! Songs folder in Settings, drop the .osz/.osu here, or set OSU_CLIENT_ID/OSU_CLIENT_SECRET to download it."
+            "Beatmap not found. Add a Songs folder, drop the .osz/.osu, or add API credentials (Settings → Online)."
         } else {
-            "Beatmap not found locally. Add your osu! Songs folder in Settings or drop the .osz/.osu file onto the window."
+            "Beatmap not found. Add a Songs folder or drop the .osz/.osu."
         };
         self.sessions[idx].status = SessionStatus::NeedBeatmap(why.into());
     }
@@ -649,6 +655,8 @@ impl App {
                             }
                     }
                 }
+                (ApiRequest::TestConnection, ApiPayload::Error(e)) => self.api_test = Some(Err(e)),
+                (ApiRequest::TestConnection, _) => self.api_test = Some(Ok(())),
                 _ => {}
             }
         }
@@ -872,7 +880,7 @@ impl App {
                     let status = self.api.stats.status.lock().clone();
                     let (dot, tip) = match status {
                         crate::api::ApiStatus::Ready => (theme::GREEN_LIGHT, "osu! API connected".to_string()),
-                        crate::api::ApiStatus::NoCredentials => (p.dark1, "osu! API disabled (OSU_CLIENT_ID / OSU_CLIENT_SECRET not set)".to_string()),
+                        crate::api::ApiStatus::NoCredentials => (p.dark1, "osu! API: no credentials".to_string()),
                         crate::api::ApiStatus::Unknown => (p.light4, "osu! API idle (connects on first lookup)".to_string()),
                         crate::api::ApiStatus::AuthFailed(e) => (theme::RED_LIGHT, format!("osu! API authentication failed: {e}")),
                         crate::api::ApiStatus::Backoff(e) => (theme::YELLOW, format!("osu! API paused: {e}")),

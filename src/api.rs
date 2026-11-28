@@ -38,6 +38,8 @@ pub enum ApiRequest {
     OsuFile { beatmap_id: i64, md5: String },
     /// Plain image download (beatmap covers, avatars).
     Image { url: String, key: String },
+    /// Discards the cached token and requests a fresh one (one request; never cached).
+    TestConnection,
 }
 
 impl ApiRequest {
@@ -49,6 +51,7 @@ impl ApiRequest {
             ApiRequest::Attributes { beatmap_id, mods } => format!("attributes-{beatmap_id}-{mods}"),
             ApiRequest::OsuFile { md5, .. } => format!("osu-{md5}"),
             ApiRequest::Image { key, .. } => format!("img-{}", sanitize(key)),
+            ApiRequest::TestConnection => "test".into(),
         }
     }
 
@@ -58,11 +61,76 @@ impl ApiRequest {
             ApiRequest::User { .. } => DAY,
             ApiRequest::Attributes { .. } => 30 * DAY,
             ApiRequest::OsuFile { .. } | ApiRequest::Image { .. } => u64::MAX,
+            ApiRequest::TestConnection => 0,
         }
     }
 
     fn needs_token(&self) -> bool {
         !matches!(self, ApiRequest::OsuFile { .. } | ApiRequest::Image { .. })
+    }
+}
+
+/// Where the API credentials came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialSource {
+    Environment,
+    File,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct CredentialFile {
+    client_id: String,
+    client_secret: String,
+}
+
+fn credentials_path() -> PathBuf {
+    crate::settings::config_dir().join("credentials.toml")
+}
+
+/// `OSU_CLIENT_ID` / `OSU_CLIENT_SECRET` from the environment, else the credentials file saved from
+/// Settings (kept separate from settings.toml, readable only by the user).
+pub fn credentials() -> Option<(String, String, CredentialSource)> {
+    let id = std::env::var("OSU_CLIENT_ID").unwrap_or_default();
+    let secret = std::env::var("OSU_CLIENT_SECRET").unwrap_or_default();
+    if !id.trim().is_empty() && !secret.trim().is_empty() {
+        return Some((id.trim().to_string(), secret.trim().to_string(), CredentialSource::Environment));
+    }
+    let file: CredentialFile = toml::from_str(&std::fs::read_to_string(credentials_path()).ok()?).ok()?;
+    (!file.client_id.trim().is_empty() && !file.client_secret.trim().is_empty())
+        .then(|| (file.client_id.trim().to_string(), file.client_secret.trim().to_string(), CredentialSource::File))
+}
+
+/// Saves (or, with empty values, deletes) the credentials file.
+pub fn save_credentials(client_id: &str, client_secret: &str) -> Result<()> {
+    let path = credentials_path();
+    if client_id.trim().is_empty() && client_secret.trim().is_empty() {
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = toml::to_string(&CredentialFile { client_id: client_id.trim().into(), client_secret: client_secret.trim().into() })?;
+    write_private(&path, text.as_bytes())
+}
+
+/// Writes a file only the current user can read.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(bytes)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)?;
+        Ok(())
     }
 }
 
@@ -134,15 +202,17 @@ impl ApiClient {
             .name("osu-api".into())
             .spawn(move || Worker::new(worker_stats).run(req_rx, resp_tx))
             .expect("spawn api thread");
-        let client_id = std::env::var("OSU_CLIENT_ID").unwrap_or_default();
-        *stats.status.lock() = if client_id.trim().is_empty() { ApiStatus::NoCredentials } else { ApiStatus::Unknown };
+        *stats.status.lock() = if credentials().is_none() { ApiStatus::NoCredentials } else { ApiStatus::Unknown };
         Self { tx: req_tx, rx: resp_rx, pending: HashSet::new(), stats }
     }
 
     pub fn has_credentials() -> bool {
-        let id = std::env::var("OSU_CLIENT_ID").unwrap_or_default();
-        let secret = std::env::var("OSU_CLIENT_SECRET").unwrap_or_default();
-        !id.trim().is_empty() && !secret.trim().is_empty()
+        credentials().is_some()
+    }
+
+    /// Re-reads the credentials (after they were edited in Settings).
+    pub fn credentials_changed(&self) {
+        *self.stats.status.lock() = if credentials().is_none() { ApiStatus::NoCredentials } else { ApiStatus::Unknown };
     }
 
     /// Queue a request (deduplicated while in flight).
@@ -273,6 +343,17 @@ impl Worker {
     }
 
     fn handle(&mut self, req: ApiRequest) -> ApiResponse {
+        if req == ApiRequest::TestConnection {
+            self.auth_failed = false;
+            self.token = None;
+            self.backoff_until = None;
+            let _ = std::fs::remove_file(self.dir.join("token.json"));
+            let payload = match self.token() {
+                Ok(_) => ApiPayload::Json(serde_json::Value::Null),
+                Err(e) => ApiPayload::Error(format!("{e:#}")),
+            };
+            return ApiResponse { request: req, payload, from_cache: false };
+        }
         if let Some(payload) = self.read_cache(&req) {
             self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
             return ApiResponse { request: req, payload, from_cache: true };
@@ -337,14 +418,12 @@ impl Worker {
                 return Ok(t.access_token.clone());
             }
         if self.auth_failed {
-            bail!("authentication previously failed; restart after fixing OSU_CLIENT_ID / OSU_CLIENT_SECRET");
+            bail!("authentication failed earlier; fix the credentials and press Test connection");
         }
-        let id = std::env::var("OSU_CLIENT_ID").unwrap_or_default();
-        let secret = std::env::var("OSU_CLIENT_SECRET").unwrap_or_default();
-        if id.trim().is_empty() || secret.trim().is_empty() {
+        let Some((id, secret, _)) = credentials() else {
             *self.stats.status.lock() = ApiStatus::NoCredentials;
-            bail!("OSU_CLIENT_ID / OSU_CLIENT_SECRET are not set");
-        }
+            bail!("no API credentials");
+        };
         self.throttle()?;
         let mut resp = self
             .agent
@@ -370,13 +449,8 @@ impl Worker {
         }
         let t: TokenResponse = serde_json::from_str(&body).context("token response")?;
         let cached = CachedToken { access_token: t.access_token.clone(), expires_at: now() + t.expires_in };
-        let path = self.dir.join("token.json");
-        if std::fs::write(&path, serde_json::to_string(&cached).unwrap_or_default()).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
+        if let Err(e) = write_private(&self.dir.join("token.json"), serde_json::to_string(&cached).unwrap_or_default().as_bytes()) {
+            log::warn!("could not cache the API token: {e}");
         }
         self.token = Some(cached);
         *self.stats.status.lock() = ApiStatus::Ready;
@@ -405,6 +479,7 @@ impl Worker {
                 .header("Content-Type", "application/json")
                 .send(serde_json::json!({ "mods": mods, "ruleset": "osu" }).to_string())?,
             ApiRequest::OsuFile { beatmap_id, .. } => self.agent.get(format!("https://osu.ppy.sh/osu/{beatmap_id}")).call()?,
+            ApiRequest::TestConnection => bail!("handled separately"),
             ApiRequest::Image { url, .. } => {
                 if !(url.starts_with("https://assets.ppy.sh/") || url.starts_with("https://a.ppy.sh/") || url.starts_with("https://osu.ppy.sh/")) {
                     bail!("refusing to download image from unexpected host");

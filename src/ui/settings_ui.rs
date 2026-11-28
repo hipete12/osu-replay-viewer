@@ -2,7 +2,7 @@
 
 use super::app::{App, SHORTCUTS};
 use super::theme::{self, Palette, with_alpha};
-use crate::api::{ApiClient, ApiStatus};
+use crate::api::{ApiClient, ApiRequest, ApiStatus, CredentialSource};
 use crate::settings::{PanelKind, Settings};
 use egui::{Color32, RichText};
 use std::sync::atomic::Ordering;
@@ -340,19 +340,79 @@ fn online(app: &mut App, ui: &mut egui::Ui) {
     theme::card(&p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let status = stats.status.lock().clone();
-        let (text, col) = match status {
+        let (text, col) = match &status {
             ApiStatus::Ready => ("Connected".to_string(), theme::GREEN_LIGHT),
-            ApiStatus::Unknown => ("Credentials found. Connects on first lookup.".to_string(), p.content2),
-            ApiStatus::NoCredentials => ("No credentials. Set the OSU_CLIENT_ID and OSU_CLIENT_SECRET environment variables (create an OAuth app at osu.ppy.sh/home/account/edit) and restart.".to_string(), theme::YELLOW),
-            ApiStatus::AuthFailed(e) => (format!("Authentication failed ({e}). Check OSU_CLIENT_ID / OSU_CLIENT_SECRET."), theme::RED_LIGHT),
+            ApiStatus::Unknown => ("Idle".to_string(), p.content2),
+            ApiStatus::NoCredentials => ("No credentials".to_string(), theme::YELLOW),
+            ApiStatus::AuthFailed(e) => (format!("Authentication failed ({e})"), theme::RED_LIGHT),
             ApiStatus::Backoff(e) => (format!("Paused: {e}"), theme::YELLOW),
         };
         ui.label(RichText::new(text).color(col));
-        ui.label(format!(
-            "{} requests · {} cached · {:.1} MB",
-            stats.network_requests.load(Ordering::Relaxed),
-            stats.cache_hits.load(Ordering::Relaxed),
-            ApiClient::cache_size_bytes() as f64 / 1_048_576.0
+        let source = crate::api::credentials().map(|c| c.2);
+        egui::Grid::new("api-creds").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            if source == Some(CredentialSource::Environment) {
+                ui.label("Credentials");
+                ui.label(RichText::new("OSU_CLIENT_ID / OSU_CLIENT_SECRET").color(p.light2));
+                ui.end_row();
+            } else {
+                let (id, secret) = &mut app.credential_edit;
+                ui.label("Client ID");
+                ui.add(egui::TextEdit::singleline(id).desired_width(220.0).hint_text(if source.is_some() { "saved" } else { "" }));
+                ui.end_row();
+                ui.label("Client secret");
+                ui.add(egui::TextEdit::singleline(secret).password(true).desired_width(220.0).hint_text(if source.is_some() { "saved" } else { "" }));
+                ui.end_row();
+            }
+        })
+        .response
+        .on_hover_text("OAuth app from osu.ppy.sh/home/account/edit. Environment variables take precedence.");
+        ui.horizontal(|ui| {
+            if source != Some(CredentialSource::Environment) {
+                let (id, secret) = &app.credential_edit;
+                let can_save = !id.trim().is_empty() && !secret.trim().is_empty();
+                if ui.add_enabled(can_save, egui::Button::new("Save")).clicked() {
+                    match crate::api::save_credentials(id, secret) {
+                        Ok(()) => {
+                            app.credential_edit = Default::default();
+                            app.api.credentials_changed();
+                            app.api_test = None;
+                        }
+                        Err(e) => app.api_test = Some(Err(format!("{e:#}"))),
+                    }
+                }
+                if source == Some(CredentialSource::File) && ui.button("Forget").clicked() {
+                    let _ = crate::api::save_credentials("", "");
+                    app.api.credentials_changed();
+                    app.api_test = None;
+                }
+            }
+            let busy = app.api.is_pending(&ApiRequest::TestConnection);
+            if ui.add_enabled(source.is_some() && !busy, egui::Button::new("Test connection")).on_hover_text("Requests one fresh token").clicked() {
+                app.api_test = None;
+                app.api.request(ApiRequest::TestConnection);
+            }
+            if busy {
+                ui.spinner();
+            }
+            match &app.api_test {
+                Some(Ok(())) => {
+                    ui.label(RichText::new("✔ OK").color(theme::GREEN_LIGHT));
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(format!("✖ {e}")).color(theme::RED_LIGHT));
+                }
+                None => {}
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(theme::subtle(
+            &p,
+            format!(
+                "{} requests · {} cached · {:.1} MB",
+                stats.network_requests.load(Ordering::Relaxed),
+                stats.cache_hits.load(Ordering::Relaxed),
+                ApiClient::cache_size_bytes() as f64 / 1_048_576.0
+            ),
         ));
         if ui.button("Clear API cache").clicked() {
             let _ = ApiClient::clear_cache();
