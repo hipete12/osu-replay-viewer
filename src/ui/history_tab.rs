@@ -114,13 +114,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(10.0);
                 let x = |e: &HistoryEntry| e.played_at as f64 / 86_400.0;
                 type Metric = (&'static str, fn(&HistoryEntry) -> f64, egui::Color32);
-                let metrics: [Metric; 4] = [
+                let metrics: [Metric; 5] = [
                     ("UR", |e| e.stats.as_ref().map_or(0.0, |s| s.ur), theme::BLUE),
                     ("Mean error (ms)", |e| e.stats.as_ref().map_or(0.0, |s| s.mean_error), theme::YELLOW),
                     ("Aim error (px)", |e| e.stats.as_ref().map_or(0.0, |s| s.aim_error), theme::PINK),
                     ("Accuracy (%)", |e| e.accuracy * 100.0, theme::GREEN_LIGHT),
+                    ("Misses", |e| e.misses as f64, theme::RED),
                 ];
-                ui.columns(4, |cols| {
+                ui.columns(5, |cols| {
                     for (col, (name, f, colour)) in cols.iter_mut().zip(metrics) {
                         theme::card(&p).show(col, |ui| {
                             theme::section_title(ui, &p, name);
@@ -136,7 +137,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     egui_plot::HoverPosition::Elsewhere { .. } => None,
                                 })
                                 .show(ui, |pu| {
-                                    pu.line(Line::new(name, PlotPoints::new(pts.clone())).color(with_alpha(colour, 0.5)).width(1.2));
+                                    // One line per segment: plays hours apart make near-vertical turns, which
+                                    // egui's stroke joins would draw as long spikes.
+                                    for w in pts.windows(2) {
+                                        pu.line(Line::new(name, PlotPoints::new(w.to_vec())).color(with_alpha(colour, 0.5)).width(1.2));
+                                    }
                                     pu.points(Points::new(name, PlotPoints::new(pts)).color(colour).radius(3.0));
                                 });
                         });
