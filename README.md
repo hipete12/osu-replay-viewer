@@ -187,6 +187,10 @@ Developer helpers:
 - The simulation follows osu!stable rules, which also apply to lazer replays using the Classic mod. Lazer replays without Classic use different slider and notelock rules, so small differences are expected. The Overview tab compares the re-simulated counts with the replay's own.
 - Only osu!standard replays are supported. Taiko, catch and mania replays are detected and reported.
 
+## Roadmap
+
+Planned work is tracked in the pinned [Roadmap issue](../../issues/24), with one issue per feature grouped into [milestones](../../milestones) by phase.
+
 ## Credits & licences
 
 - Gameplay rules and file formats were studied from [ppy/osu](https://github.com/ppy/osu) (MIT) and the API documentation in [ppy/osu-web](https://github.com/ppy/osu-web).
