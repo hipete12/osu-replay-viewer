@@ -13,3 +13,7 @@ cargo run --release --example inspect -- --realm /tmp/huge.realm         # check
 
 `churn` deletes every fifth beatmap set and replaces some audio files afterwards, so the file has free
 space, non-compact row keys and multi-level cluster trees like a long-used client.
+
+`tests/data/lazer-client.realm` is different: lazer itself wrote it. It was built from source (`dotnet build osu.Desktop -c Release`)
+and run with `XDG_DATA_HOME` pointing at an empty folder and some `.osz` paths as arguments. **lazer deletes archives
+after importing them**, so pass copies, never files you want to keep.

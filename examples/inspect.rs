@@ -57,6 +57,29 @@ fn main() -> anyhow::Result<()> {
             }).count();
             println!("{} of {} beatmaps resolved correctly", truth.len() - bad, truth.len());
         }
+        // Inside a real lazer folder: does every beatmap's audio and background resolve to a stored file?
+        let root = Path::new(path).parent().unwrap_or(Path::new("."));
+        if root.join("files").is_dir() {
+            use osu_replay_viewer::lazer;
+            let (mut maps, mut audio, mut bg, mut no_bg) = (0, 0, 0, 0);
+            for set in files.sets() {
+                for (name, hash) in set.iter().filter(|(n, _)| n.to_lowercase().ends_with(".osu")) {
+                    let Ok(mut b) = Beatmap::load(&lazer::store_path(root, hash)) else { continue };
+                    b.files = Some(set.iter().map(|(n, h)| (lazer::normalise(n), lazer::store_path(root, h))).collect());
+                    maps += 1;
+                    match b.audio_path() {
+                        Some(_) => audio += 1,
+                        None => println!("  no audio: {name} ({:?})", b.audio_filename),
+                    }
+                    match (&b.background, b.background_path()) {
+                        (None, _) => no_bg += 1,
+                        (Some(_), Some(_)) => bg += 1,
+                        (Some(f), None) => println!("  no background: {name} ({f:?})"),
+                    }
+                }
+            }
+            println!("{maps} beatmaps in the store: audio found for {audio}, background for {bg} ({no_bg} have none)");
+        }
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("--fetch-attributes") {

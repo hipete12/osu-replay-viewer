@@ -54,6 +54,22 @@ fn finds_files_through_the_store_layout() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// `lazer-client.realm` was written by lazer itself (built from source, schema 52) after importing three of
+/// its test archives (Renatus, ogg-beatmap, japanese-filename) plus its bundled "triangles" set.
+#[test]
+fn reads_a_database_written_by_lazer() {
+    let realm = Realm::open(&data("lazer-client.realm")).unwrap();
+    let files = LazerFiles::read(&realm).unwrap();
+    assert_eq!(files.set_count(), 4);
+    // sha256 of the files in "241526 Soleily - Renatus.osz".
+    let set = files.siblings("7eec4b24747581ce31ca1da52912a105df6ab529563116e8cf45e6d5702793f2").expect("Renatus [Insane]");
+    assert!(set.contains(&("03. Renatus - Soleily 192kbps.mp3".into(), "5f785872169371afeaa19767afc18f5a66fb52de5c92e43456b9cd390111557e".into())));
+    assert!(set.contains(&("machinetop_background.jpg".into(), "887e51b9f04372f25b34211bbb32ec37255b5d32ce4a6b5e46edd79da7669773".into())));
+    assert_eq!(set.iter().filter(|(n, _)| n.ends_with(".osu")).count(), 12);
+    // Non-ASCII filenames come through intact.
+    assert!(files.sets().flatten().any(|(n, _)| !n.is_ascii()), "{:?}", files.sets().collect::<Vec<_>>());
+}
+
 #[test]
 fn rejects_files_it_does_not_understand() {
     assert!(Realm::from_bytes(b"not a realm file at all, sorry".to_vec()).is_err());

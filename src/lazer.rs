@@ -69,6 +69,11 @@ impl LazerFiles {
         Ok(out)
     }
 
+    /// Every beatmap set's files, as (filename, hash).
+    pub fn sets(&self) -> impl Iterator<Item = &[(String, String)]> {
+        self.sets.iter().map(Vec::as_slice)
+    }
+
     pub fn set_count(&self) -> usize {
         self.sets.len()
     }
