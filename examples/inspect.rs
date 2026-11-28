@@ -1,6 +1,7 @@
 //! Prints the analysis of a replay from the command line.
 //!
 //! Usage: `cargo run --release --example inspect -- <replay.osr> [beatmap.osu]`
+//! Also: `--batch <dir>`, `--header <files>`, `--api-check <replay.osr>`, `--write-demo <dir>`.
 //! Without a beatmap, the built-in demo map/replay is analysed instead.
 
 use osu_replay_viewer::analysis::{analyse, fmt_time, synth};
@@ -32,6 +33,9 @@ fn main() -> anyhow::Result<()> {
     }
     if let (Some("--batch"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
         return batch(Path::new(dir));
+    }
+    if let (Some("--api-check"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
+        return api_check(Path::new(path));
     }
     if args.first().map(String::as_str) == Some("--header") {
         // Prints only the replay headers (no beatmap needed).
@@ -139,15 +143,7 @@ fn resolve(md5: &str, local: &std::collections::HashMap<String, std::path::PathB
         return Some(cached);
     }
     let api = api.as_mut()?;
-    let wait = |api: &mut osu_replay_viewer::api::ApiClient, req: ApiRequest| -> ApiPayload {
-        api.request(req.clone());
-        loop {
-            if let Some(r) = api.poll().into_iter().find(|r| r.request == req) {
-                return r.payload;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    };
+    let wait = |api: &mut osu_replay_viewer::api::ApiClient, req: ApiRequest| api_wait(api, req).payload;
     let beatmap_id = match wait(api, ApiRequest::BeatmapByChecksum(md5.to_string())) {
         ApiPayload::Json(j) => OnlineBeatmap::from_json(&j)?.id,
         ApiPayload::NotFound => {
@@ -166,6 +162,56 @@ fn resolve(md5: &str, local: &std::collections::HashMap<String, std::path::PathB
             None
         }
     }
+}
+
+fn api_wait(api: &mut osu_replay_viewer::api::ApiClient, req: osu_replay_viewer::api::ApiRequest) -> osu_replay_viewer::api::ApiResponse {
+    api.request(req.clone());
+    loop {
+        if let Some(r) = api.poll().into_iter().find(|r| r.request == req) {
+            return r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Makes the requests the app makes when a replay is opened (beatmap lookup, player, attributes,
+/// cover, avatar) and reports which came from the cache. A second run should make no requests.
+fn api_check(path: &Path) -> anyhow::Result<()> {
+    use osu_replay_viewer::api::{ApiClient, ApiPayload, ApiRequest, OnlineAttributes, OnlineBeatmap, OnlineUser};
+    use std::sync::atomic::Ordering;
+    anyhow::ensure!(ApiClient::has_credentials(), "no API credentials");
+    let replay = Replay::load(path)?;
+    let mut api = ApiClient::new();
+    let step = |api: &mut ApiClient, label: &str, req: ApiRequest| -> ApiPayload {
+        let r = api_wait(api, req);
+        let what = match &r.payload {
+            ApiPayload::Json(_) => "json".to_string(),
+            ApiPayload::Bytes(b) => format!("{} bytes", b.len()),
+            ApiPayload::NotFound => "not found".to_string(),
+            ApiPayload::Error(e) => format!("error: {e}"),
+        };
+        println!("{label:<12} {:<8} {what}", if r.from_cache { "cache" } else { "network" });
+        r.payload
+    };
+    let ApiPayload::Json(j) = step(&mut api, "beatmap", ApiRequest::BeatmapByChecksum(replay.beatmap_md5.to_lowercase())) else { anyhow::bail!("beatmap lookup failed") };
+    let b = OnlineBeatmap::from_json(&j).ok_or_else(|| anyhow::anyhow!("unexpected beatmap json"))?;
+    println!("             {} - {} [{}] {:.2}★", b.artist, b.title, b.version, b.star_rating);
+    let osu = step(&mut api, ".osu", ApiRequest::OsuFile { beatmap_id: b.id, md5: replay.beatmap_md5.to_lowercase() });
+    anyhow::ensure!(matches!(osu, ApiPayload::Bytes(_)), ".osu download failed");
+    if let ApiPayload::Json(j) = step(&mut api, "attributes", ApiRequest::Attributes { beatmap_id: b.id, mods: LegacyMods::HARD_ROCK }) {
+        let a = OnlineAttributes::from_json(&j).unwrap_or_default();
+        println!("             HR {:.2}★, max combo {:?}", a.star_rating, a.max_combo);
+    }
+    if let Some(url) = b.cover_url.clone() {
+        step(&mut api, "cover", ApiRequest::Image { url, key: format!("cover-{}", b.beatmapset_id) });
+    }
+    if let ApiPayload::Json(j) = step(&mut api, "user", ApiRequest::User { id: replay.lazer_user_id, name: replay.player.clone() })
+        && let Some(url) = OnlineUser::from_json(&j).and_then(|u| u.avatar_url.map(|a| (a, u.id)))
+    {
+        step(&mut api, "avatar", ApiRequest::Image { url: url.0, key: format!("avatar-{}", url.1) });
+    }
+    println!("network requests: {}, cache hits: {}", api.stats.network_requests.load(Ordering::Relaxed), api.stats.cache_hits.load(Ordering::Relaxed));
+    Ok(())
 }
 
 /// Re-simulates every replay in `dir` and compares the counts with the recorded ones.
