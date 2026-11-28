@@ -208,17 +208,15 @@ impl Replay {
 
         let mut lazer_info = None;
         let mut lazer_user_id = None;
-        if !compressed_info.is_empty() {
-            if let Ok(text) = lzma_decompress(&compressed_info) {
-                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&text) {
+        if !compressed_info.is_empty()
+            && let Ok(text) = lzma_decompress(&compressed_info)
+                && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&text) {
                     if let Some(list) = json.get("mods").and_then(|m| m.as_array()) {
                         mods.apply_lazer_mods(list);
                     }
                     lazer_user_id = json.get("user_id").and_then(|u| u.as_i64()).filter(|&u| u > 1);
                     lazer_info = Some(json);
                 }
-            }
-        }
 
         Ok(Self {
             mode,
@@ -352,11 +350,10 @@ fn parse_frames(text: &str) -> (Vec<ReplayFrame>, Option<i32>) {
 
     let mut frames: Vec<ReplayFrame> = Vec::with_capacity(raw.len());
     for f in raw {
-        if let Some(last) = frames.last() {
-            if f.time < last.time {
+        if let Some(last) = frames.last()
+            && f.time < last.time {
                 continue;
             }
-        }
         frames.push(f);
     }
     (frames, seed)

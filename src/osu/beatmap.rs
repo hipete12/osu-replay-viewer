@@ -749,7 +749,7 @@ pub fn generate_slider_events(start: f64, span_duration: f64, velocity: f64, tic
     let final_span_start = start + (span_count - 1) as f64 * span_duration;
     let last_tick_time = (start + total / 2.0).max(final_span_start + span_duration - 36.0);
     let mut progress = if span_duration > 0.0 { (last_tick_time - final_span_start) / span_duration } else { 1.0 };
-    if span_count % 2 == 0 {
+    if span_count.is_multiple_of(2) {
         progress = 1.0 - progress;
     }
     out.push(NestedEvent { time: last_tick_time, progress, kind: NestedKind::LegacyLastTick, span: span_count - 1 });

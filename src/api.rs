@@ -332,11 +332,10 @@ impl Worker {
     }
 
     fn token(&mut self) -> Result<String> {
-        if let Some(t) = &self.token {
-            if t.expires_at > now() + 60 {
+        if let Some(t) = &self.token
+            && t.expires_at > now() + 60 {
                 return Ok(t.access_token.clone());
             }
-        }
         if self.auth_failed {
             bail!("authentication previously failed; restart after fixing OSU_CLIENT_ID / OSU_CLIENT_SECRET");
         }

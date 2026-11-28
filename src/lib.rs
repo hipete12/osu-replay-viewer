@@ -6,3 +6,4 @@ pub mod audio;
 pub mod library;
 pub mod osu;
 pub mod settings;
+pub mod ui;

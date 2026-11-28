@@ -56,8 +56,8 @@ impl SliderPath {
             cumulative.push(total);
         }
 
-        if let Some(expected) = expected_distance {
-            if (total - expected).abs() > f64::EPSILON && expected >= 0.0 {
+        if let Some(expected) = expected_distance
+            && (total - expected).abs() > f64::EPSILON && expected >= 0.0 {
                 let n = points.len();
                 // In osu!stable, if the last two path points are equal, extension is not performed.
                 if n >= 2 && points[n - 1] == points[n - 2] && expected > total {
@@ -85,7 +85,6 @@ impl SliderPath {
                 cumulative.push(expected);
                 total = expected;
             }
-        }
         Self { points, cumulative, distance: total }
     }
 

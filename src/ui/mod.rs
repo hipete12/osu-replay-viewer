@@ -1,0 +1,13 @@
+//! egui front-end.
+
+pub mod app;
+pub mod compare;
+pub mod main_tab;
+pub mod overview;
+pub mod panels;
+pub mod playfield;
+pub mod settings_ui;
+pub mod theme;
+pub mod timeline;
+
+pub use app::App;

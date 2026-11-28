@@ -365,11 +365,10 @@ pub fn simulate(map: &PlayableBeatmap, frames: &[ReplayFrame]) -> Simulation {
         for key in Key::ALL {
             let was = key.held(prev_buttons);
             let is = key.held(b);
-            if was && !is {
-                if let Some(ci) = open_clicks[key.index()].take() {
+            if was && !is
+                && let Some(ci) = open_clicks[key.index()].take() {
                     clicks[ci].release_time = t;
                 }
-            }
         }
         let new_left = b.left() && !prev_buttons.left();
         let new_right = b.right() && !prev_buttons.right();
@@ -384,13 +383,12 @@ pub fn simulate(map: &PlayableBeatmap, frames: &[ReplayFrame]) -> Simulation {
                     early_miss_error[i] = Some(t - o.start_time);
                 }
             });
-            if let ClickOutcome::Notelocked(i) = outcome {
-                if notelocked_by[i].is_none() {
+            if let ClickOutcome::Notelocked(i) = outcome
+                && notelocked_by[i].is_none() {
                     // Find the object that blocked it (first pending earlier object).
                     let blocker = (0..i).find(|&j| !all_judged(j, t, objs, &head));
                     notelocked_by[i] = blocker.or(Some(i.saturating_sub(1)));
                 }
-            }
             clicks.push(Click { time: t, release_time: f64::INFINITY, pos, key, frame: fi, outcome, action_press: true });
             // Keep a separate open click per physical key (both K1 and M1 may map to Left).
             open_clicks[key.index()] = Some(clicks.len() - 1);

@@ -209,8 +209,8 @@ pub fn generate(a: &Analysis, map: &PlayableBeatmap, replay: &Replay) -> Vec<Ins
     // Angles: sharp vs wide.
     let sharp = a.angle_buckets.first();
     let wide = a.angle_buckets.last();
-    if let (Some(s), Some(w)) = (sharp, wide) {
-        if s.hits >= 10 && w.hits >= 10 && s.mean_aim_error > w.mean_aim_error * 1.25 {
+    if let (Some(s), Some(w)) = (sharp, wide)
+        && s.hits >= 10 && w.hits >= 10 && s.mean_aim_error > w.mean_aim_error * 1.25 {
             out.push(insight(
                 Severity::Info,
                 "Sharp-angle jumps are your weak spot",
@@ -221,11 +221,10 @@ pub fn generate(a: &Analysis, map: &PlayableBeatmap, replay: &Replay) -> Vec<Ins
                 vec![],
             ));
         }
-    }
 
     // --- Streams & tapping --------------------------------------------------------------------
-    if let Some(alt) = a.keys.stream_alternation {
-        if alt < 0.6 {
+    if let Some(alt) = a.keys.stream_alternation
+        && alt < 0.6 {
             out.push(insight(
                 Severity::Info,
                 "You mostly single-tap fast sections",
@@ -237,7 +236,6 @@ pub fn generate(a: &Analysis, map: &PlayableBeatmap, replay: &Replay) -> Vec<Ins
                 vec![],
             ));
         }
-    }
     let stream = a.patterns.iter().find(|p| p.pattern == Some(Pattern::Stream));
     if let Some(st) = stream.filter(|s| s.timing.count >= 20) {
         if st.timing.ur > a.timing.ur * 1.25 && a.timing.ur > 0.0 {

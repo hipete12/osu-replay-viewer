@@ -1,0 +1,560 @@
+//! "overview" tab: whole-replay summary, charts, tables and insights.
+
+use super::app::{App, SessionStatus, Tab};
+use super::panels::snap_label;
+use super::theme::{self, Palette, with_alpha};
+use crate::analysis::Analysis;
+use crate::analysis::insights::fmt_time;
+use crate::analysis::judge::{Judgement, MissReason};
+use crate::analysis::stats::{BucketStats, MistakeKind, Severity, TimingStats, rolling_timing};
+use crate::osu::beatmap::ObjectKind;
+use egui::{Color32, RichText, vec2};
+use egui_plot::{Bar, BarChart, HLine, Legend, Line, Plot, PlotPoints, Points, VLine};
+
+#[derive(Default)]
+pub struct OverviewState {
+    pub mistake_filter: Option<MistakeKind>,
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette;
+    let Some(s) = app.active_session() else {
+        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "Open a replay to see its overview")));
+        return;
+    };
+    if s.status != SessionStatus::Ready {
+        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "This replay isn't ready yet. See the main tab.")));
+        return;
+    }
+    let (Some(map), Some(a), Some(beatmap)) = (s.map.clone(), s.analysis.clone(), s.beatmap.clone()) else { return };
+    let replay = s.replay.clone();
+    let mut jump: Option<f64> = None;
+
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.add_space(10.0);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+            header(app, ui);
+            ui.add_space(12.0);
+            stat_tiles(ui, &p, &a, &replay, &map);
+            ui.add_space(12.0);
+            insights(ui, &p, &a, &mut jump);
+            ui.add_space(12.0);
+
+            let rate = replay.mods.rate;
+            let d = map.difficulty;
+            // ---------- Timing charts ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "Hit errors over time");
+                    ui.label(theme::subtle(&p, "Each dot is a hit (negative = early). Lines show the rolling mean and the hit windows. Click to jump there."));
+                    let rolling = rolling_timing(&a.hits, app.settings.rolling_window);
+                    let resp = Plot::new("errors-time").height(240.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        for (w, c) in [(d.window_50, theme::YELLOW), (d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
+                            pu.hline(HLine::new("", w).color(with_alpha(c, 0.35)));
+                            pu.hline(HLine::new("", -w).color(with_alpha(c, 0.35)));
+                        }
+                        for j in [Judgement::Great, Judgement::Ok, Judgement::Meh] {
+                            let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.judgement == j).map(|h| [h.time, h.error]).collect();
+                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(theme::judgement_colour(j)).radius(2.0));
+                        }
+                        let mean: Vec<[f64; 2]> = rolling.iter().map(|r| [r.0, r.1]).collect();
+                        pu.line(Line::new("rolling mean", PlotPoints::new(mean)).color(theme::PINK).width(2.0));
+                        for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
+                            pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(with_alpha(theme::RED, 0.45)));
+                        }
+                        pu.pointer_coordinate()
+                    });
+                    if resp.response.clicked()
+                        && let Some(c) = resp.inner {
+                            jump = Some(c.x);
+                        }
+                });
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    theme::section_title(ui, &p, "Hit error distribution");
+                    ui.label(theme::subtle(&p, format!("UR {:.1}{} · mean {:+.1}ms · median {:+.1}ms · {} early / {} late", a.timing.ur, if (rate - 1.0).abs() > 1e-6 { format!(" (cv. {:.1})", a.converted_ur) } else { String::new() }, a.timing.mean, a.timing.median, a.timing.early, a.timing.late)));
+                    let bin = 2.0;
+                    let lo = -d.window_50;
+                    let nbins = ((2.0 * d.window_50) / bin).ceil() as usize + 1;
+                    let mut counts = vec![0u32; nbins];
+                    for h in &a.hits {
+                        let b = ((h.error - lo) / bin).floor() as isize;
+                        if b >= 0 && (b as usize) < nbins {
+                            counts[b as usize] += 1;
+                        }
+                    }
+                    let bars: Vec<Bar> = counts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &c)| {
+                            let x = lo + (i as f64 + 0.5) * bin;
+                            let col = if x.abs() <= d.window_300 { theme::BLUE } else if x.abs() <= d.window_100 { theme::GREEN_LIGHT } else { theme::YELLOW };
+                            Bar::new(x, c as f64).width(bin * 0.9).fill(col)
+                        })
+                        .collect();
+                    Plot::new("errors-hist").height(240.0).allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| {
+                        pu.bar_chart(BarChart::new("hits", bars));
+                        pu.vline(VLine::new("0", 0.0).color(Color32::WHITE));
+                        pu.vline(VLine::new("mean", a.timing.mean).color(theme::PINK).width(2.0));
+                        // Normal curve with the same mean/sd for reference.
+                        if a.timing.stddev > 0.0 {
+                            let n = a.hits.len() as f64;
+                            let sd = a.timing.stddev;
+                            let curve: Vec<[f64; 2]> = (0..=200)
+                                .map(|i| {
+                                    let x = lo + i as f64 / 200.0 * 2.0 * d.window_50;
+                                    let y = n * bin / (sd * (std::f64::consts::TAU).sqrt()) * (-0.5 * ((x - a.timing.mean) / sd).powi(2)).exp();
+                                    [x, y]
+                                })
+                                .collect();
+                            pu.line(Line::new("normal fit", PlotPoints::new(curve)).color(with_alpha(Color32::WHITE, 0.5)));
+                        }
+                    });
+                });
+            });
+            ui.add_space(10.0);
+            // ---------- Accuracy / combo / HP ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "Accuracy & combo");
+                    let resp = Plot::new("acc-combo").height(200.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        let acc: Vec<[f64; 2]> = a.accuracy_timeline.iter().map(|&(t, v)| [t, v * 100.0]).collect();
+                        pu.line(Line::new("accuracy %", PlotPoints::new(acc)).color(theme::BLUE).width(2.0));
+                        let max_combo = map.max_combo.max(1) as f64;
+                        let combo: Vec<[f64; 2]> = a.combo_timeline.iter().map(|&(t, c)| [t, 100.0 * c as f64 / max_combo]).collect();
+                        pu.line(Line::new("combo (% of max)", PlotPoints::new(combo)).color(theme::PINK).width(1.5));
+                        pu.pointer_coordinate()
+                    });
+                    if resp.response.clicked()
+                        && let Some(c) = resp.inner {
+                            jump = Some(c.x);
+                        }
+                });
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    theme::section_title(ui, &p, "Health");
+                    if replay.life_bar.is_empty() {
+                        ui.label(theme::subtle(&p, "This replay has no life bar data."));
+                    } else {
+                        Plot::new("hp").height(200.0).allow_scroll(false).include_y(0.0).include_y(100.0).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                            let hp: Vec<[f64; 2]> = replay.life_bar.iter().map(|l| [l.time, l.hp as f64 * 100.0]).collect();
+                            pu.line(Line::new("HP %", PlotPoints::new(hp)).color(theme::GREEN_LIGHT).width(2.0).fill(0.0).fill_alpha(0.15));
+                        });
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            // ---------- Aim ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "Where your hits land");
+                    ui.label(theme::subtle(&p, format!("All hits relative to the circle centre (osu!px). Mean offset ({:+.1}, {:+.1})px, avg distance {:.1}px.", a.mean_offset.x, a.mean_offset.y, a.mean_aim_error)));
+                    let r = d.radius as f64;
+                    Plot::new("aim-scatter").height(280.0).data_aspect(1.0).allow_scroll(false).include_x(-r * 1.3).include_x(r * 1.3).include_y(-r * 1.3).include_y(r * 1.3).show(ui, |pu| {
+                        let circle: Vec<[f64; 2]> = (0..=72).map(|i| {
+                            let t = i as f64 / 72.0 * std::f64::consts::TAU;
+                            [t.cos() * r, t.sin() * r]
+                        }).collect();
+                        pu.line(Line::new("circle", PlotPoints::new(circle)).color(p.light2));
+                        for j in [Judgement::Great, Judgement::Ok, Judgement::Meh] {
+                            // Plot y is up, osu! y is down: flip so it matches the screen.
+                            let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.judgement == j).map(|h| [h.offset.x as f64, -h.offset.y as f64]).collect();
+                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(with_alpha(theme::judgement_colour(j), 0.7)).radius(1.8));
+                        }
+                        pu.points(Points::new("mean", PlotPoints::new(vec![[a.mean_offset.x as f64, -a.mean_offset.y as f64]])).color(theme::PINK).radius(5.0));
+                    });
+                });
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    theme::section_title(ui, &p, "Overshoot vs jump distance");
+                    ui.label(theme::subtle(&p, format!("Offset along the direction of travel (+ = past the centre). Overall: {:+.1}px along, {:+.1}px across.", a.mean_along, a.mean_perp)));
+                    Plot::new("overshoot").height(280.0).allow_scroll(false).show(ui, |pu| {
+                        let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.along != 0.0).map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
+                        pu.points(Points::new("hits", PlotPoints::new(pts)).color(with_alpha(theme::BLUE, 0.6)).radius(2.0));
+                        pu.hline(HLine::new("centre", 0.0).color(Color32::WHITE));
+                        pu.hline(HLine::new("radius", d.radius as f64).color(with_alpha(theme::YELLOW, 0.5)));
+                        pu.hline(HLine::new("radius", -(d.radius as f64)).color(with_alpha(theme::YELLOW, 0.5)));
+                    });
+                });
+            });
+            ui.add_space(10.0);
+            // ---------- Motion / tapping ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "Cursor speed");
+                    ui.label(theme::subtle(&p, format!("Avg {:.0} px/s · peak {:.0} px/s · travelled {:.0}px ({:.1} screens)", a.cursor.mean_speed * 1000.0, a.cursor.max_speed * 1000.0, a.cursor.total_distance, a.cursor.total_distance / 512.0)));
+                    let step = (a.cursor.speed.len() / 3000).max(1);
+                    Plot::new("speed").height(180.0).allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        let pts: Vec<[f64; 2]> = a.cursor.speed.iter().step_by(step).map(|&(t, v)| [t, v * 1000.0]).collect();
+                        pu.line(Line::new("px/s", PlotPoints::new(pts)).color(theme::BLUE));
+                    });
+                });
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    theme::section_title(ui, &p, "Taps per second");
+                    ui.label(theme::subtle(&p, format!("Peak {:.0} taps/s (≈ {:.0} BPM streaming)", a.keys.max_kps, a.keys.max_kps * 15.0)));
+                    Plot::new("kps").height(180.0).allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        let pts: Vec<[f64; 2]> = a.keys.kps.iter().map(|&(t, v)| [t, v]).collect();
+                        pu.line(Line::new("taps/s", PlotPoints::new(pts)).color(theme::PINK).fill(0.0).fill_alpha(0.2));
+                    });
+                });
+            });
+            ui.add_space(10.0);
+            // ---------- Tables ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "By pattern");
+                    egui::Grid::new("patterns").striped(true).num_columns(7).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for h in ["Pattern", "Notes", "Acc", "Miss", "UR", "Mean", "Aim err"] {
+                            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+                        }
+                        ui.end_row();
+                        for ps in a.patterns.iter().filter(|ps| ps.objects > 0) {
+                            let pat = ps.pattern.unwrap();
+                            ui.label(RichText::new(pat.label()).color(p.content1)).on_hover_text(pat.description());
+                            ui.label(ps.objects.to_string());
+                            ui.label(format!("{:.2}%", ps.accuracy() * 100.0));
+                            ui.label(RichText::new(ps.misses.to_string()).color(if ps.misses > 0 { theme::RED_LIGHT } else { p.content2 }));
+                            ui.label(if ps.timing.count > 1 { format!("{:.0}", ps.timing.ur) } else { "–".into() });
+                            ui.label(if ps.timing.count > 0 { format!("{:+.1}", ps.timing.mean) } else { "–".into() });
+                            ui.label(if ps.timing.count > 0 { format!("{:.1}px", ps.mean_aim_error) } else { "–".into() });
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(8.0);
+                    theme::section_title(ui, &p, "Fatigue (by quarter)");
+                    egui::Grid::new("sections").striped(true).num_columns(5).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for h in ["Section", "Acc", "Misses", "UR", "Aim err"] {
+                            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+                        }
+                        ui.end_row();
+                        for s in &a.sections {
+                            if ui.link(format!("{}–{}", fmt_time(s.start), fmt_time(s.end))).clicked() {
+                                jump = Some(s.start);
+                            }
+                            ui.label(format!("{:.2}%", s.accuracy * 100.0));
+                            ui.label(s.misses.to_string());
+                            ui.label(format!("{:.0}", s.timing.ur));
+                            ui.label(format!("{:.1}px", s.mean_aim_error));
+                            ui.end_row();
+                        }
+                    });
+                });
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    bucket_table(ui, &p, "Jumps by distance", "dist", &a.distance_buckets);
+                    ui.add_space(8.0);
+                    bucket_table(ui, &p, "Jumps by angle (180° = straight line)", "angle", &a.angle_buckets);
+                });
+            });
+            ui.add_space(10.0);
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| keys_card(ui, &p, &a));
+                theme::card(&p).show(&mut cols[1], |ui| sim_card(ui, &p, &a, &replay, &map));
+            });
+            ui.add_space(10.0);
+            theme::card(&p).show(ui, |ui| {
+                mistakes_table(ui, &p, &a, &map, &mut app.overview_state, &mut jump);
+            });
+            ui.add_space(10.0);
+            let _ = &beatmap;
+        });
+    });
+    if let Some(t) = jump {
+        app.seek(t - 500.0);
+        app.clock.playing = false;
+        app.tab = Tab::Main;
+    }
+}
+
+fn header(app: &App, ui: &mut egui::Ui) {
+    let p = app.palette;
+    let s = app.active_session().unwrap();
+    let b = s.beatmap.as_ref().unwrap();
+    let r = &s.replay;
+    let map = s.map.as_ref().unwrap();
+    let height = 170.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 12.0, p.background4);
+    if let Some(tex) = s.cover.as_ref().or(s.background.as_ref()) {
+        let size = tex.size_vec2();
+        let scale = (rect.width() / size.x).max(rect.height() / size.y);
+        let shown = vec2(rect.width() / (size.x * scale), rect.height() / (size.y * scale));
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), shown);
+        painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(rect, 12, Color32::from_gray(90)).with_texture(tex.id(), uv)));
+    }
+    // Darken for legibility.
+    painter.rect_filled(rect, 12.0, with_alpha(Color32::BLACK, 0.55));
+    let inner = rect.shrink(18.0);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.horizontal(|ui| {
+            // Grade.
+            let grade = r.grade();
+            ui.label(RichText::new(grade.replace('H', "")).font(theme::bold(64.0)).color(theme::rank_colour(grade)));
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(format!("{} - {}", b.metadata.artist, b.metadata.title)).font(theme::bold(22.0)).color(Color32::WHITE));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("[{}]", b.metadata.version)).font(theme::semibold(15.0)).color(p.content2));
+                    ui.label(RichText::new(format!("mapped by {}", b.metadata.creator)).color(p.light2));
+                    let stars = s.attributes.as_ref().map(|a| a.star_rating).or(s.online_beatmap.as_ref().map(|o| o.star_rating));
+                    if let Some(st) = stars {
+                        theme::pill(ui, &format!("★ {st:.2}"), theme::star_colour(st), if st < 6.5 { Color32::BLACK } else { theme::YELLOW });
+                    }
+                    if let Some(o) = &s.online_beatmap
+                        && !o.status.is_empty() {
+                            theme::pill(ui, &o.status, p.background2, p.content1);
+                        }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}", r.score)).font(theme::bold(18.0)).color(Color32::WHITE));
+                    ui.label(RichText::new(format!("{:.2}%", r.accuracy() * 100.0)).font(theme::bold(18.0)).color(Color32::WHITE));
+                    ui.label(RichText::new(format!("{}x / {}x", r.max_combo, map.max_combo)).font(theme::bold(18.0)).color(Color32::WHITE));
+                    for m in &r.mods.acronyms {
+                        theme::pill(ui, m, theme::mod_colour(m), Color32::BLACK);
+                    }
+                });
+                ui.add_space(2.0);
+                let d = map.difficulty;
+                ui.label(RichText::new(format!(
+                    "CS {:.1} · AR {:.1}{} · OD {:.1}{} · HP {:.1} · {} objects · {}",
+                    d.cs,
+                    d.ar,
+                    if (d.rate - 1.0).abs() > 1e-6 { format!(" ({:.1})", d.effective_ar()) } else { String::new() },
+                    d.od,
+                    if (d.rate - 1.0).abs() > 1e-6 { format!(" ({:.1})", d.effective_od()) } else { String::new() },
+                    d.hp,
+                    map.objects.len(),
+                    fmt_date(r.timestamp)
+                )).color(p.light2));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                if let Some(av) = &s.avatar {
+                    ui.add(egui::Image::new(av).fit_to_exact_size(vec2(72.0, 72.0)).corner_radius(10));
+                }
+                ui.vertical(|ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {
+                        ui.label(RichText::new(&r.player).font(theme::bold(20.0)).color(Color32::WHITE));
+                        if let Some(u) = &s.online_user {
+                            if let Some(rank) = u.global_rank {
+                                ui.label(RichText::new(format!("#{rank} global · {:.0}pp", u.pp)).color(p.content2));
+                            }
+                            if !u.country_code.is_empty() {
+                                ui.label(RichText::new(format!("{} · {:.2}% acc", u.country_code, u.accuracy)).color(p.light2));
+                            }
+                        }
+                        ui.label(RichText::new(if r.is_lazer { "osu!lazer replay" } else { "osu!stable replay" }).color(p.light3));
+                    });
+                });
+            });
+        });
+    });
+}
+
+fn fmt_date(ts: i64) -> String {
+    if ts <= 0 {
+        return "unknown date".into();
+    }
+    // Civil date from unix days (Howard Hinnant's algorithm).
+    let days = ts.div_euclid(86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    let secs = ts.rem_euclid(86400);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", secs / 3600, (secs % 3600) / 60)
+}
+
+fn stat_tiles(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu::osr::Replay, map: &crate::osu::beatmap::PlayableBeatmap) {
+    let c = a.sim.counts;
+    let aim = a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss && matches!(r.miss_reason, Some(MissReason::Aim { .. }))).count();
+    let timing_m = a.sim.results.iter().filter(|r| matches!(r.miss_reason, Some(MissReason::TooEarly { .. }) | Some(MissReason::Notelock { .. }))).count();
+    ui.horizontal_wrapped(|ui| {
+        theme::stat_tile(ui, p, "Accuracy", &format!("{:.2}%", c.accuracy() * 100.0), p.content1, "Re-simulated accuracy");
+        let ur_text = if (replay.mods.rate - 1.0).abs() > 1e-6 { format!("{:.1} ({:.1})", a.timing.ur, a.converted_ur) } else { format!("{:.1}", a.timing.ur) };
+        theme::stat_tile(ui, p, "Unstable rate", &ur_text, theme::BLUE, "10 × standard deviation of hit errors (lower is more consistent). With rate mods, the converted value is in brackets.");
+        theme::stat_tile(ui, p, "Mean error", &format!("{:+.1}ms", a.timing.mean), if a.timing.mean.abs() > 5.0 { theme::YELLOW } else { p.content1 }, "Average hit error: negative = early, positive = late");
+        theme::stat_tile(ui, p, "Max combo", &format!("{}x", c.max_combo), theme::PINK, &format!("Map max combo: {}x", map.max_combo));
+        theme::stat_tile(ui, p, "Misses", &c.miss.to_string(), if c.miss > 0 { theme::RED_LIGHT } else { p.content1 }, &format!("{aim} aim · {timing_m} timing/notelock · {} other", c.miss as usize - aim.min(c.miss as usize) - timing_m.min(c.miss as usize - aim.min(c.miss as usize))));
+        theme::stat_tile(ui, p, "Slider breaks", &c.slider_breaks.to_string(), if c.slider_breaks > 0 { theme::ORANGE } else { p.content1 }, "Combo breaks inside sliders that still counted as hits");
+        theme::stat_tile(ui, p, "Notelocks", &c.notelocks.to_string(), if c.notelocks > 0 { theme::ORANGE } else { p.content1 }, "Clicks ignored because an earlier note was still pending");
+        theme::stat_tile(ui, p, "Stray clicks", &a.keys.stray_clicks.to_string(), p.content1, "Taps that didn't land on any note (outside breaks and spinners)");
+        let lead = a.mean_arrival_lead.map(|l| format!("{l:.0}ms")).unwrap_or("–".into());
+        theme::stat_tile(ui, p, "Cursor lead", &lead, p.content1, "Average time your cursor was already on the note before you clicked");
+        let hz = if a.cursor.median_frame_interval > 0.0 { 1000.0 / a.cursor.median_frame_interval } else { 0.0 };
+        theme::stat_tile(ui, p, "Replay frames", &format!("{:.0} Hz", hz), p.content1, &format!("{} frames, median interval {:.1}ms", replay.frames.len(), a.cursor.median_frame_interval));
+    });
+}
+
+fn insights(ui: &mut egui::Ui, p: &Palette, a: &Analysis, jump: &mut Option<f64>) {
+    theme::card(p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        theme::section_title(ui, p, "What to work on");
+        ui.add_space(4.0);
+        for ins in &a.insights {
+            let (icon, col) = match ins.severity {
+                Severity::Warning => ("⚠", theme::YELLOW),
+                Severity::Info => ("ℹ", theme::BLUE),
+                Severity::Good => ("✔", theme::GREEN_LIGHT),
+            };
+            egui::Frame::new().fill(p.background5).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon).font(theme::bold(16.0)).color(col));
+                    ui.label(RichText::new(&ins.title).font(theme::semibold(14.5)).color(p.content1));
+                });
+                ui.label(RichText::new(&ins.detail).color(p.light1));
+                if !ins.times.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::subtle(p, "Jump to:"));
+                        for &t in ins.times.iter().take(12) {
+                            if ui.small_button(fmt_time(t)).clicked() {
+                                *jump = Some(t);
+                            }
+                        }
+                        if ins.times.len() > 12 {
+                            ui.label(theme::subtle(p, format!("+{} more", ins.times.len() - 12)));
+                        }
+                    });
+                }
+            });
+            ui.add_space(4.0);
+        }
+    });
+}
+
+fn bucket_table(ui: &mut egui::Ui, p: &Palette, title: &str, id: &str, buckets: &[BucketStats]) {
+    theme::section_title(ui, p, title);
+    egui::Grid::new(id).striped(true).num_columns(6).spacing([12.0, 4.0]).show(ui, |ui| {
+        for h in ["Range", "Hits", "Misses", "Aim err", "Along", "UR"] {
+            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+        }
+        ui.end_row();
+        for b in buckets.iter().filter(|b| b.hits + b.misses > 0) {
+            ui.label(RichText::new(&b.label).color(p.content1));
+            ui.label(b.hits.to_string());
+            ui.label(RichText::new(b.misses.to_string()).color(if b.misses > 0 { theme::RED_LIGHT } else { p.content2 }));
+            ui.label(format!("{:.1}px", b.mean_aim_error));
+            ui.label(format!("{:+.1}px", b.mean_along));
+            ui.label(if b.timing.count > 1 { format!("{:.0}", b.timing.ur) } else { "–".into() });
+            ui.end_row();
+        }
+    });
+}
+
+fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
+    theme::section_title(ui, p, "Keys");
+    let k = &a.keys;
+    let total: usize = k.presses.iter().sum::<usize>().max(1);
+    egui::Grid::new("keys").striped(true).num_columns(4).spacing([16.0, 4.0]).show(ui, |ui| {
+        for h in ["Key", "Presses", "Share", "Avg hold"] {
+            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+        }
+        ui.end_row();
+        for (i, name) in ["K1", "K2", "M1", "M2"].iter().enumerate() {
+            if k.presses[i] == 0 {
+                continue;
+            }
+            let holds = &k.holds[i];
+            let avg = if holds.is_empty() { 0.0 } else { holds.iter().sum::<f64>() / holds.len() as f64 };
+            ui.label(RichText::new(*name).font(theme::bold(13.0)).color(if i % 2 == 0 { theme::PINK } else { theme::BLUE }));
+            ui.label(k.presses[i].to_string());
+            ui.label(format!("{:.0}%", k.presses[i] as f64 / total as f64 * 100.0));
+            ui.label(format!("{avg:.0}ms"));
+            ui.end_row();
+        }
+    });
+    ui.add_space(6.0);
+    if let Some(alt) = k.stream_alternation {
+        ui.label(format!("Alternation in streams: {:.0}%", alt * 100.0));
+    }
+    if !k.stream_rhythm_errors.is_empty() {
+        let s = TimingStats::from_errors(&k.stream_rhythm_errors);
+        ui.label(format!("Stream tap interval vs map: {:+.1}ms on average (σ {:.1}ms)", s.mean, s.stddev));
+    }
+    // Hold duration histogram (circles).
+    let holds: Vec<f64> = k.holds.iter().flatten().copied().filter(|h| *h < 400.0).collect();
+    if !holds.is_empty() {
+        let mut bins = [0u32; 40];
+        for h in &holds {
+            bins[((h / 10.0) as usize).min(39)] += 1;
+        }
+        let bars: Vec<Bar> = bins.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * 10.0 + 5.0, c as f64).width(9.0).fill(theme::PURPLE)).collect();
+        ui.label(theme::subtle(p, "Key hold durations (ms)"));
+        Plot::new("holds").height(110.0).allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| pu.bar_chart(BarChart::new("holds", bars)));
+    }
+}
+
+fn sim_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu::osr::Replay, map: &crate::osu::beatmap::PlayableBeatmap) {
+    theme::section_title(ui, p, "Replay vs. re-simulation");
+    ui.label(theme::subtle(p, "Judgements are recomputed from the raw input with osu!stable rules so the app can explain each one. Small differences can happen with lazer replays or edge cases."));
+    let c = a.sim.counts;
+    egui::Grid::new("simcheck").striped(true).num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
+        ui.label("");
+        ui.label(RichText::new("Replay").font(theme::semibold(12.0)).color(p.light3));
+        ui.label(RichText::new("Simulated").font(theme::semibold(12.0)).color(p.light3));
+        ui.end_row();
+        for (name, rv, sv, col) in [
+            ("300", replay.count_300 as u32, c.n300, theme::BLUE),
+            ("100", replay.count_100 as u32, c.n100, theme::GREEN_LIGHT),
+            ("50", replay.count_50 as u32, c.n50, theme::YELLOW),
+            ("Miss", replay.count_miss as u32, c.miss, theme::RED_LIGHT),
+            ("Max combo", replay.max_combo as u32, c.max_combo, theme::PINK),
+        ] {
+            ui.label(RichText::new(name).color(col));
+            ui.label(rv.to_string());
+            ui.label(RichText::new(sv.to_string()).color(if rv == sv { p.content1 } else { theme::YELLOW }));
+            ui.end_row();
+        }
+    });
+    ui.label(if a.sim_matches_replay { RichText::new("✔ Simulation matches the replay").color(theme::GREEN_LIGHT) } else { RichText::new("≈ Simulation differs slightly").color(theme::YELLOW) });
+    let d = map.difficulty;
+    ui.label(theme::subtle(p, format!("Hit windows: ±{:.1} / ±{:.1} / ±{:.1}ms · circle radius {:.1}px · approach {:.0}ms", d.window_300, d.window_100, d.window_50, d.radius, d.preempt)));
+}
+
+fn mistakes_table(ui: &mut egui::Ui, p: &Palette, a: &Analysis, map: &crate::osu::beatmap::PlayableBeatmap, state: &mut OverviewState, jump: &mut Option<f64>) {
+    ui.horizontal(|ui| {
+        theme::section_title(ui, p, &format!("Mistakes ({})", a.mistakes.len()));
+        ui.add_space(12.0);
+        ui.selectable_value(&mut state.mistake_filter, None, "All");
+        for k in [MistakeKind::Miss, MistakeKind::SliderBreak, MistakeKind::Meh, MistakeKind::Ok, MistakeKind::SliderEnd] {
+            let n = a.mistakes.iter().filter(|m| m.kind == k).count();
+            if n > 0 {
+                ui.selectable_value(&mut state.mistake_filter, Some(k), format!("{} ({n})", k.label()));
+            }
+        }
+    });
+    let rows: Vec<_> = a.mistakes.iter().filter(|m| state.mistake_filter.is_none_or(|f| f == m.kind)).collect();
+    egui::ScrollArea::vertical().max_height(360.0).id_salt("mistakes-scroll").show(ui, |ui| {
+        egui::Grid::new("mistakes").striped(true).num_columns(7).spacing([14.0, 4.0]).show(ui, |ui| {
+            for h in ["", "Time", "Object", "Result", "Pattern", "Snap", "Details"] {
+                ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+            }
+            ui.end_row();
+            for m in rows {
+                if ui.small_button("▶").on_hover_text("Watch in the player").clicked() {
+                    *jump = Some(m.time);
+                }
+                ui.label(fmt_time(m.time));
+                let o = &map.objects[m.object];
+                ui.label(format!("#{} {}", m.object + 1, if o.kind == ObjectKind::Circle { "" } else { o.kind.name() }));
+                let col = match m.kind {
+                    MistakeKind::Miss => theme::RED_LIGHT,
+                    MistakeKind::SliderBreak => theme::ORANGE,
+                    MistakeKind::Meh => theme::YELLOW,
+                    MistakeKind::Ok => theme::GREEN_LIGHT,
+                    MistakeKind::SliderEnd => p.light2,
+                };
+                ui.label(RichText::new(m.kind.label()).color(col).font(theme::semibold(13.0)));
+                ui.label(m.pattern.label());
+                let c = a.contexts[m.object];
+                ui.label(if c.snap > 0.0 { snap_label(c.snap) } else { "–".into() });
+                ui.label(RichText::new(&m.detail).color(p.light1));
+                ui.end_row();
+            }
+        });
+    });
+}

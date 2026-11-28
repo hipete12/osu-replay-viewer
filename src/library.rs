@@ -171,13 +171,12 @@ impl Library {
                         }
                         progress.scanned_files.fetch_add(1, Ordering::Relaxed);
                         let (size, mtime) = (meta.len(), mtime_of(&meta));
-                        if let Some((s, m, md5)) = known.remove(&path) {
-                            if s == size && m == mtime {
+                        if let Some((s, m, md5)) = known.remove(&path)
+                            && s == size && m == mtime {
                                 fresh.insert(md5, IndexEntry { path, size, mtime, lazer });
                                 progress.found.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                        }
                         if lazer {
                             // Lazer stores files by hash without extensions; sniff the header.
                             let mut head = [0u8; 20];
