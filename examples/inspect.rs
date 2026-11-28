@@ -11,6 +11,25 @@ use std::path::Path;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let (Some("--write-demo"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
+        // Writes the demo map plus two synthetic players' replays as real files (for manual testing).
+        let dir = Path::new(dir);
+        std::fs::create_dir_all(dir)?;
+        let text = synth::demo_beatmap_text();
+        std::fs::write(dir.join("demo.osu"), &text)?;
+        let b = Beatmap::parse(text.as_bytes())?;
+        let p = PlayableBeatmap::new(&b, &ModSet::from_legacy(LegacyMods(0)));
+        let players = [
+            ("steady", synth::SynthParams { seed: 11, player: "steady".into(), timing_bias: 2.0, timing_sigma: 8.0, aim_sigma: 6.0, overshoot: 1.0, fatigue: 0.1, ..Default::default() }),
+            ("rusher", synth::SynthParams { seed: 23, player: "rusher".into(), timing_bias: -12.0, timing_sigma: 13.0, aim_sigma: 8.0, overshoot: 6.0, fatigue: 0.7, ..Default::default() }),
+        ];
+        for (name, params) in players {
+            let r = synth::synth_replay(&p, &b.md5, &params);
+            std::fs::write(dir.join(format!("{name}.osr")), r.encode()?)?;
+        }
+        println!("wrote demo.osu, steady.osr, rusher.osr to {}", dir.display());
+        return Ok(());
+    }
     let (beatmap, mut replay) = match (args.first().map(String::as_str), args.get(1)) {
         (Some("--synth"), Some(b)) => {
             // Perfect synthetic play on the given map (useful to sanity-check the simulation).

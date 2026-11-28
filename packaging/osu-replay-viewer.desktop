@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=osu! replay viewer
+GenericName=Replay analyser
+Comment=In-depth analysis of osu! replays
+Exec=osu-replay-viewer %F
+Icon=osu-replay-viewer
+Terminal=false
+Categories=Game;Utility;
+Keywords=osu;replay;osr;rhythm;
+StartupWMClass=osu-replay-viewer

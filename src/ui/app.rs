@@ -142,6 +142,7 @@ pub struct App {
     applied_scale: f32,
     applied_font: String,
     debug_frames: u32,
+    debug_requested: bool,
     debug_done: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -182,6 +183,7 @@ impl App {
             overview_state: Default::default(),
             show_help: false,
             debug_frames: 0,
+            debug_requested: false,
             debug_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         // Refresh the beatmap index in the background (incremental, cheap when nothing changed).
@@ -1047,7 +1049,9 @@ impl App {
                 self.settings_section = sec;
             }
         }
-        if self.debug_frames == 40 {
+        let settled = self.sessions.iter().all(|s| matches!(s.status, SessionStatus::Ready | SessionStatus::NeedBeatmap(_) | SessionStatus::Unsupported(_) | SessionStatus::Failed(_)));
+        if self.debug_frames >= 40 && (settled || self.debug_frames >= 400) && !self.debug_requested {
+            self.debug_requested = true;
             let done = self.debug_done.clone();
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
                 let [w, h] = img.size;
@@ -1058,7 +1062,7 @@ impl App {
                 done.store(true, std::sync::atomic::Ordering::SeqCst);
             })));
         }
-        if self.debug_done.load(std::sync::atomic::Ordering::SeqCst) || self.debug_frames > 600 {
+        if self.debug_done.load(std::sync::atomic::Ordering::SeqCst) || self.debug_frames > 900 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();

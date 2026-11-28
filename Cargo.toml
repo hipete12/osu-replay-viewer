@@ -3,7 +3,6 @@ name = "osu-replay-viewer"
 version = "0.1.0"
 edition = "2024"
 description = "In-depth osu! replay viewer and analyser"
-license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"
