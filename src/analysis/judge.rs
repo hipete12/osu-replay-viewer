@@ -491,7 +491,15 @@ pub fn simulate(map: &PlayableBeatmap, frames: &[ReplayFrame]) -> Simulation {
             let window = d.window_50;
             let candidate = clicks
                 .iter()
-                .filter(|c| c.action_press && matches!(c.outcome, ClickOutcome::Nothing | ClickOutcome::Shaken(_)) && (c.time - o.start_time).abs() <= window)
+                .filter(|c| {
+                    let off_target = match c.outcome {
+                        ClickOutcome::Nothing | ClickOutcome::Shaken(_) => true,
+                        // Clicked a different note that was notelocked: the cursor wasn't on this one.
+                        ClickOutcome::Notelocked(j) => j != i,
+                        ClickOutcome::Hit(_) => false,
+                    };
+                    c.action_press && off_target && (c.time - o.start_time).abs() <= window
+                })
                 .min_by(|a, b| (a.time - o.start_time).abs().total_cmp(&(b.time - o.start_time).abs()));
             match candidate {
                 Some(c) => MissReason::Aim { distance_from_edge: (c.pos.distance(o.pos) - d.radius).max(0.0), time_error: c.time - o.start_time },

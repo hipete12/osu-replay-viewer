@@ -102,20 +102,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let cols = app.settings.panel_columns.clamp(1, 3);
             let kinds = app.settings.panels.clone();
             let mut settings = app.settings.clone();
-            if cols == 1 {
-                for k in kinds {
-                    panels::show_panel(ui, k, &ctx, &mut settings);
-                    ui.add_space(8.0);
-                }
-            } else {
-                for row in kinds.chunks(cols) {
-                    ui.columns(cols, |columns| {
-                        for (c, k) in row.iter().enumerate() {
-                            panels::show_panel(&mut columns[c], *k, &ctx, &mut settings);
-                        }
-                    });
-                    ui.add_space(8.0);
-                }
+            let gap = 8.0;
+            let avail = ui.available_width() - 4.0;
+            let col_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).max(200.0);
+            for row in kinds.chunks(cols) {
+                let row_h = row.iter().map(|k| panels::panel_height(*k)).fold(0.0, f32::max);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for k in row {
+                        ui.vertical(|ui| {
+                            ui.set_width(col_w);
+                            panels::show_panel(ui, *k, &ctx, &mut settings, row_h);
+                        });
+                    }
+                });
+                ui.add_space(gap);
             }
             app.settings = settings;
         });

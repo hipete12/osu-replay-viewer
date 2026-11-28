@@ -170,10 +170,10 @@ impl Default for SynthParams {
             seed: 1,
             player: "demo player".into(),
             timing_bias: -6.0,
-            timing_sigma: 14.0,
-            aim_sigma: 9.0,
+            timing_sigma: 11.0,
+            aim_sigma: 8.0,
             overshoot: 4.0,
-            fatigue: 0.6,
+            fatigue: 0.5,
             mods: LegacyMods(0),
             frame_interval: 1000.0 / 60.0,
         }
@@ -198,10 +198,13 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
     let mut prev_end = Vec2::new(256.0, 192.0);
     let mut prev_time = first - 1000.0;
     let mut use_right = false;
+    let mut last_hit = f64::NEG_INFINITY;
     for (i, o) in objs.iter().enumerate() {
         let progress = ((o.start_time - first) / (last - first)).clamp(0.0, 1.0);
         let k = 1.0 + params.fatigue * progress;
-        let hit_t = o.start_time + params.timing_bias + rng.normal() * params.timing_sigma * k;
+        // Humans don't tap notes out of order: keep presses at least 12ms apart and in sequence.
+        let hit_t = (o.start_time + params.timing_bias + rng.normal() * params.timing_sigma * k).max(last_hit + 12.0);
+        last_hit = hit_t;
         let dir = (o.pos - prev_end).normalized();
         let aim = o.pos
             + dir * (params.overshoot as f32)
@@ -216,7 +219,8 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
             ObjectKind::Circle => {
                 // Arrive a little before the hit, then rest on the circle.
                 let arrive = hit_t - (gap * 0.25).min(60.0);
-                way.push((arrive.max(prev_time + 1.0), aim));
+                let floor = way.last().map(|w| w.0 + 1.0).unwrap_or(f64::NEG_INFINITY);
+                way.push((arrive.max(prev_time + 1.0).max(floor).min(hit_t), aim));
                 way.push((hit_t, aim));
                 presses.push(Press { t: hit_t, release: hit_t + 45.0 + rng.uniform() * 40.0, right: use_right });
                 prev_end = aim;
@@ -224,7 +228,8 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
             }
             ObjectKind::Slider => {
                 let s = o.slider.as_ref().unwrap();
-                way.push(((hit_t - (gap * 0.25).min(60.0)).max(prev_time + 1.0), aim));
+                let floor = way.last().map(|w| w.0 + 1.0).unwrap_or(f64::NEG_INFINITY);
+                way.push(((hit_t - (gap * 0.25).min(60.0)).max(prev_time + 1.0).max(floor).min(hit_t), aim));
                 way.push((hit_t, aim));
                 let mut tt = o.start_time.max(hit_t) + 10.0;
                 while tt < o.end_time {

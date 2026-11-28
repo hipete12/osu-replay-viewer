@@ -432,10 +432,12 @@ fn draw_object(painter: &egui::Painter, view: &View, inp: &PlayfieldInput, i: us
         ObjectKind::Spinner => {
             let centre = view.p(o.pos);
             let big = view.s(170.0);
-            let progress = if o.spins_required == 0 {
+            let progress = if t < o.start_time {
+                0.0
+            } else if o.spins_required == 0 {
                 1.0
             } else {
-                spinner_rotations_at(res, t, o.start_time) / o.spins_required as f64
+                (spinner_rotations_at(res, t, o.start_time) / o.spins_required as f64).max(0.0)
             };
             painter.circle_filled(centre, big, with_alpha(Color32::from_rgb(20, 20, 28), 0.75 * alpha));
             painter.circle_stroke(centre, big, Stroke::new(3.0, with_alpha(Color32::WHITE, 0.8 * alpha)));

@@ -268,21 +268,11 @@ fn header(app: &App, ui: &mut egui::Ui) {
     let b = s.beatmap.as_ref().unwrap();
     let r = &s.replay;
     let map = s.map.as_ref().unwrap();
-    let height = 170.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 12.0, p.background4);
-    if let Some(tex) = s.cover.as_ref().or(s.background.as_ref()) {
-        let size = tex.size_vec2();
-        let scale = (rect.width() / size.x).max(rect.height() / size.y);
-        let shown = vec2(rect.width() / (size.x * scale), rect.height() / (size.y * scale));
-        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), shown);
-        painter.add(egui::Shape::Rect(egui::epaint::RectShape::filled(rect, 12, Color32::from_gray(90)).with_texture(tex.id(), uv)));
-    }
-    // Darken for legibility.
-    painter.rect_filled(rect, 12.0, with_alpha(Color32::BLACK, 0.55));
-    let inner = rect.shrink(18.0);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+    // Reserve a background slot, lay out the content, then paint the banner behind it.
+    let bg_slot = ui.painter().add(egui::Shape::Noop);
+    let frame = egui::Frame::new().inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(134.0);
         ui.horizontal(|ui| {
             // Grade.
             let grade = r.grade();
@@ -346,6 +336,18 @@ fn header(app: &App, ui: &mut egui::Ui) {
             });
         });
     });
+    let rect = frame.response.rect;
+    let mut shapes = vec![egui::Shape::rect_filled(rect, 12.0, p.background4)];
+    if let Some(tex) = s.cover.as_ref().or(s.background.as_ref()) {
+        let size = tex.size_vec2();
+        let scale = (rect.width() / size.x).max(rect.height() / size.y);
+        let shown = vec2(rect.width() / (size.x * scale), rect.height() / (size.y * scale));
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), shown);
+        shapes.push(egui::Shape::Rect(egui::epaint::RectShape::filled(rect, 12, Color32::from_gray(90)).with_texture(tex.id(), uv)));
+    }
+    // Darken for legibility.
+    shapes.push(egui::Shape::rect_filled(rect, 12.0, with_alpha(Color32::BLACK, 0.55)));
+    ui.painter().set(bg_slot, egui::Shape::Vec(shapes));
 }
 
 fn fmt_date(ts: i64) -> String {

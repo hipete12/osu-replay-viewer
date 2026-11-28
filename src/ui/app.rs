@@ -141,6 +141,8 @@ pub struct App {
     applied_hue: u16,
     applied_scale: f32,
     applied_font: String,
+    debug_frames: u32,
+    debug_done: Arc<std::sync::atomic::AtomicBool>,
 }
 
 const SESSION_COLOURS: [Color32; 6] = [theme::PINK, theme::BLUE, theme::YELLOW, theme::GREEN_LIGHT, theme::ORANGE, theme::PURPLE];
@@ -179,6 +181,8 @@ impl App {
             main_state: Default::default(),
             overview_state: Default::default(),
             show_help: false,
+            debug_frames: 0,
+            debug_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         // Refresh the beatmap index in the background (incremental, cheap when nothing changed).
         app.library.scan(app.settings.songs_folders.clone(), app.settings.lazer_folder.clone());
@@ -1007,6 +1011,7 @@ impl eframe::App for App {
         });
         self.draw_toasts(&ctx);
         self.draw_help(&ctx);
+        self.debug_screenshot(&ctx);
 
         let any_loading = self.sessions.iter().any(|s| !matches!(s.status, SessionStatus::Ready | SessionStatus::NeedBeatmap(_) | SessionStatus::Unsupported(_) | SessionStatus::Failed(_)));
         if self.clock.playing {
@@ -1023,6 +1028,42 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Developer hook: `ORV_SCREENSHOT=out.png [ORV_TAB=overview] [ORV_TIME=ms] [ORV_SECTION=n]` renders,
+    /// saves a screenshot of the window and exits. Used to check layouts without manual clicking.
+    fn debug_screenshot(&mut self, ctx: &egui::Context) {
+        let Ok(path) = std::env::var("ORV_SCREENSHOT") else { return };
+        self.debug_frames += 1;
+        if self.debug_frames == 2 {
+            self.tab = match std::env::var("ORV_TAB").unwrap_or_default().as_str() {
+                "overview" => Tab::Overview,
+                "compare" => Tab::Compare,
+                "settings" => Tab::Settings,
+                _ => Tab::Main,
+            };
+            if let Ok(t) = std::env::var("ORV_TIME").unwrap_or_default().parse::<f64>() {
+                self.seek(t);
+            }
+            if let Ok(sec) = std::env::var("ORV_SECTION").unwrap_or_default().parse::<usize>() {
+                self.settings_section = sec;
+            }
+        }
+        if self.debug_frames == 40 {
+            let done = self.debug_done.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
+                let [w, h] = img.size;
+                let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                if let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                    let _ = buf.save(&path);
+                }
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            })));
+        }
+        if self.debug_done.load(std::sync::atomic::Ordering::SeqCst) || self.debug_frames > 600 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ctx.request_repaint();
+    }
+
     fn api_idle(&self) -> bool {
         !self.sessions.iter().any(|s| matches!(s.status, SessionStatus::LookingUpOnline | SessionStatus::Downloading))
     }

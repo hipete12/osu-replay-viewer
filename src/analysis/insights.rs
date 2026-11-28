@@ -126,12 +126,20 @@ pub fn generate(a: &Analysis, map: &PlayableBeatmap, replay: &Replay) -> Vec<Ins
             early.clone(),
         ));
     }
-    if !notelock.is_empty() {
+    let notelock_clicks = a.sim.counts.notelocks as usize;
+    if notelock_clicks > 0 {
+        let times: Vec<f64> = a.sim.clicks.iter().filter(|c| matches!(c.outcome, super::judge::ClickOutcome::Notelocked(_))).map(|c| c.time).collect();
         out.push(insight(
-            Severity::Warning,
-            format!("Notelocked {} time{}", notelock.len(), if notelock.len() == 1 { "" } else { "s" }),
+            if notelock.is_empty() { Severity::Info } else { Severity::Warning },
+            format!(
+                "{} click{} ignored by notelock ({} note{} missed because of it)",
+                notelock_clicks,
+                if notelock_clicks == 1 { "" } else { "s" },
+                notelock.len(),
+                if notelock.len() == 1 { "" } else { "s" }
+            ),
             "You clicked a note while an earlier one was still waiting to be hit. osu! ignores those clicks, so it's usually a reading or rhythm mistake: the earlier note was skipped or hit late.",
-            notelock.clone(),
+            times,
         ));
     }
     if !noclick.is_empty() && noclick.len() >= aim.len() {

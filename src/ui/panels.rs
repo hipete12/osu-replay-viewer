@@ -50,14 +50,17 @@ pub fn panel_height(kind: PanelKind) -> f32 {
     }
 }
 
-pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: &mut Settings) {
+pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: &mut Settings, min_height: f32) {
     let p = ctx.palette;
     theme::card(p).show(ui, |ui| {
-        ui.set_min_height(panel_height(kind));
+        ui.set_min_height(min_height.max(panel_height(kind)));
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(kind.title()).font(theme::bold(14.5)).color(p.content1)).on_hover_text(kind.description());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match kind {
+        egui::Sides::new().show(
+            ui,
+            |ui| {
+                ui.label(RichText::new(kind.title()).font(theme::bold(14.5)).color(p.content1)).on_hover_text(kind.description());
+            },
+            |ui| match kind {
                 PanelKind::HitScatter => {
                     ui.add(egui::DragValue::new(&mut settings.scatter_history).range(1..=500).prefix("last ")).on_hover_text("Number of recent hits shown");
                     ui.toggle_value(&mut settings.scatter_movement_frame, "⟳ travel").on_hover_text(
@@ -71,8 +74,8 @@ pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: 
                     ui.add(egui::DragValue::new(&mut settings.timeline_window_ms).range(250.0..=10000.0).speed(50.0).suffix(" ms")).on_hover_text("Time window shown");
                 }
                 _ => {}
-            });
-        });
+            },
+        );
         ui.add_space(4.0);
         match kind {
             PanelKind::LiveStats => live_stats(ui, ctx),
@@ -150,7 +153,7 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     let hits = ctx.past_hits();
     let n = settings.scatter_history.max(1);
     let recent = &hits[hits.len().saturating_sub(n)..];
-    let size = ui.available_width().min(250.0);
+    let size = (ui.available_width() * 0.55).clamp(120.0, 250.0);
     ui.horizontal(|ui| {
         let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
         let painter = ui.painter_at(rect);
@@ -252,7 +255,7 @@ fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     painter.line_segment([c - vec2(0.0, 18.0), c + vec2(0.0, 18.0)], Stroke::new(2.0, Color32::WHITE));
     for (k, h) in recent.iter().enumerate() {
         let age = (recent.len() - 1 - k) as f32 / recent.len().max(1) as f32;
-        let x = c.x + (h.error as f32 * px).clamp(-rect.width() / 2.0 + 2.0, rect.width() / 2.0 - 2.0);
+        let x = c.x + (h.error as f32 * px).max(-rect.width() / 2.0 + 2.0).min((rect.width() / 2.0 - 2.0).max(0.0));
         painter.line_segment([pos2(x, c.y - 14.0), pos2(x, c.y + 14.0)], Stroke::new(if k + 1 == recent.len() { 3.0 } else { 2.0 }, with_alpha(theme::judgement_colour(h.judgement), 1.0 - age * 0.8)));
     }
     if !recent.is_empty() {
@@ -272,7 +275,7 @@ fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     painter.line_segment([pos2(rect.left(), mid), pos2(rect.right(), mid)], Stroke::new(1.0, with_alpha(p.light4, 0.6)));
     if recent.len() >= 2 {
         let step = rect.width() / (recent.len() - 1) as f32;
-        let pts: Vec<Pos2> = recent.iter().enumerate().map(|(k, h)| pos2(rect.left() + k as f32 * step, mid + (h.error as f32 * yscale).clamp(-rect.height() / 2.0, rect.height() / 2.0))).collect();
+        let pts: Vec<Pos2> = recent.iter().enumerate().map(|(k, h)| pos2(rect.left() + k as f32 * step, mid + (h.error as f32 * yscale).max(-rect.height() / 2.0).min((rect.height() / 2.0).max(0.0)))).collect();
         painter.line(pts.clone(), Stroke::new(1.5, with_alpha(p.light1, 0.7)));
         for (q, h) in pts.iter().zip(recent) {
             painter.circle_filled(*q, 2.5, theme::judgement_colour(h.judgement));
@@ -476,7 +479,7 @@ fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     painter.text(rect.right_center() - vec2(4.0, 0.0), Align2::RIGHT_CENTER, "past", theme::regular(10.0), p.light3);
     for (k, h) in recent.iter().enumerate() {
         let age = (recent.len() - 1 - k) as f32 / recent.len().max(1) as f32;
-        let x = c.x + (h.along * px).clamp(-rect.width() / 2.0 + 4.0, rect.width() / 2.0 - 4.0);
+        let x = c.x + (h.along * px).max(-rect.width() / 2.0 + 4.0).min((rect.width() / 2.0 - 4.0).max(0.0));
         painter.circle_filled(pos2(x, c.y), 4.0, with_alpha(theme::judgement_colour(h.judgement), 1.0 - age * 0.75));
     }
     if !recent.is_empty() {
