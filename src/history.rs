@@ -26,6 +26,23 @@ pub struct HistoryStats {
     pub stars: f64,
     #[serde(default)]
     pub pp: f64,
+    /// Hits behind `mean_error` (0 for entries saved before this was recorded).
+    #[serde(default)]
+    pub hits: usize,
+    #[serde(default)]
+    pub stddev: f64,
+    #[serde(default = "one")]
+    pub rate: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl HistoryStats {
+    pub fn timing(&self) -> crate::analysis::offset::ReplayTiming {
+        crate::analysis::offset::ReplayTiming::from_map_time(self.hits, self.mean_error, self.stddev, self.rate)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -83,6 +100,9 @@ impl HistoryEntry {
             lazer_rules: a.sim.ruleset == Ruleset::Lazer,
             stars: a.difficulty.attributes.star_rating,
             pp: a.pp.total,
+            hits: a.timing.count,
+            stddev: a.timing.stddev,
+            rate: map.difficulty.rate,
         });
         self
     }

@@ -88,6 +88,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(10.0);
             let ready: Vec<_> = app.sessions.iter().filter(|s| s.ready() && s.analysis.is_some()).collect();
+            let timings: Vec<_> = ready
+                .iter()
+                .filter_map(|s| s.analysis.as_ref().map(|a| crate::analysis::offset::ReplayTiming::from_map_time(a.timing.count, a.timing.mean, a.timing.stddev, s.replay.mods.rate)))
+                .collect();
+            ui.horizontal(|ui| theme::offset_tile(ui, &p, crate::analysis::offset::combine(&timings)));
+            ui.add_space(10.0);
             if ready.len() < 2 {
                 ui.label(theme::subtle(&p, "Load 2+ replays to compare."));
                 return;

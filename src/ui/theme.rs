@@ -332,3 +332,12 @@ pub fn mod_colour(acronym: &str) -> Color32 {
         _ => hex(0xaaaaaa),
     }
 }
+
+/// Combined mean hit error tile (offset calibration); nothing when there's no data.
+pub fn offset_tile(ui: &mut egui::Ui, p: &Palette, estimate: Option<crate::analysis::offset::OffsetEstimate>) {
+    let Some(e) = estimate else { return };
+    let value = if e.replays > 1 || e.hits > 1 { format!("{:+.1} ± {:.1} ms", e.mean, e.ci95) } else { format!("{:+.1} ms", e.mean) };
+    let tip = format!("Hit-weighted mean error over {} replays ({} hits), 95% interval. Negative = early. DT/HT converted to real time.", e.replays, e.hits);
+    stat_tile(ui, p, "Mean hit error", &value, if e.mean.abs() > e.ci95.max(1.0) { YELLOW } else { p.content1 }, &tip);
+    ui.label(subtle(p, format!("{} replays · {} hits", e.replays, e.hits)));
+}

@@ -1,6 +1,7 @@
 //! Replay analysis: judgement simulation and statistics.
 
 pub mod judge;
+pub mod offset;
 pub mod stats;
 pub mod synth;
 

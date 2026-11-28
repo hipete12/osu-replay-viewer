@@ -64,8 +64,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let known = app.history.paths();
                     app.importer.scan(&app.settings.replay_folders, &known);
                 }
-                let pending: Vec<_> = app.history.entries.values().filter(|e| e.stats.is_none()).map(|e| e.path.clone()).collect();
-                if !pending.is_empty() && ui.button(format!("Analyse {}", pending.len())).on_hover_text("Re-try replays whose beatmap wasn't found locally").clicked() {
+                let pending: Vec<_> = app.history.entries.values().filter(|e| e.stats.as_ref().is_none_or(|s| s.hits == 0)).map(|e| e.path.clone()).collect();
+                if !pending.is_empty() && ui.button(format!("Analyse {}", pending.len())).on_hover_text("Analyse replays that are missing stats (beatmap now available, or saved by an older version)").clicked() {
                     app.importer.requeue(pending);
                 }
                 if ui.button("📁").on_hover_text("Replay folders (Settings → Beatmaps)").clicked() {
@@ -111,6 +111,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---- Trends ----
             let mut analysed: Vec<&HistoryEntry> = rows.iter().copied().filter(|e| e.stats.is_some()).collect();
             analysed.sort_by_key(|e| e.played_at);
+            let timings: Vec<_> = analysed.iter().filter_map(|e| e.stats.as_ref()).map(|s| s.timing()).collect();
+            if let Some(est) = crate::analysis::offset::combine(&timings) {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| theme::offset_tile(ui, &p, Some(est)));
+            }
             if analysed.len() >= 2 {
                 ui.add_space(10.0);
                 let x = |e: &HistoryEntry| e.played_at as f64 / 86_400.0;
