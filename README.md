@@ -2,7 +2,7 @@
 
 A desktop app (Rust + egui) for watching osu!standard replays and analysing them in depth, styled after osu!lazer.
 
-Each replay is **re-simulated from its raw input with osu!stable's judgement rules**: hit windows, notelock, stacked-note click pass-through, the slider follow circle, the 36 ms legacy slider end and spinner RPM. That lets the app explain *why* every 100, 50, miss and slider break happened, not just count them.
+Each replay is **re-simulated from its raw input with the judgement rules it was played under** (osu!stable, or lazer with or without Classic): hit windows, note lock, the slider follow circle, slider end leniency and spinners. That lets the app show *why* every 100, 50, miss and slider break happened, not just count them. Star rating and pp are computed locally with lazer's current algorithm.
 
 ![Main tab: live replay player with live analysis panels](screenshots/main.png)
 
@@ -68,22 +68,13 @@ Each replay is **re-simulated from its raw input with osu!stable's judgement rul
 ![Timing meter and current object details](screenshots/panel-timing-object.png)
 
 ### overview: the whole replay
-- Results-style header (grade, score, mods, CS/AR/OD/HP with rate-adjusted values, player profile and beatmap cover when the API is available).
+- Results-style header (grade, score, pp, star rating with mods, CS/AR/OD/HP with rate-adjusted values, player profile and beatmap cover when the API is available).
+- **Star rating and pp**: lazer's difficulty and performance calculators (version 20260706) ported to Rust. pp for the play and for a full combo, per skill.
 - Stat tiles: accuracy, UR (and converted UR), mean error, misses by cause, slider breaks, notelocks, stray clicks, cursor lead time, replay frame rate.
-- **"What to work on"**: rule-based tips with jump-to links. Examples:
-  - timing bias and offset advice;
-  - fatigue (UR rising across the map);
-  - aim versus timing misses, and notelocks;
-  - slider breaks on reverse arrows versus ticks;
-  - overshooting jumps;
-  - weak sharp angles;
-  - single-tapping streams, rushing or dragging streams;
-  - late cursor arrival;
-  - slow spinners.
-- **Charts** (click to jump): hit errors over time with a rolling mean, error distribution with a normal fit, accuracy and combo, HP, aim scatter, overshoot versus jump distance, cursor speed, taps per second.
+- **Charts** (click to jump): hit errors over time with a rolling mean, aim/speed strain on the same time axis, error distribution with a normal fit, accuracy and combo, HP, aim scatter, overshoot versus jump distance, cursor speed, taps per second.
 - **Tables**: per pattern (streams, bursts, jumps, low spacing, sliders, after pauses), per quarter (fatigue), jumps by distance and angle, key usage and hold times, replay versus re-simulation, and a filterable list of every mistake.
 
-![Overview: grade, stat tiles and improvement tips](screenshots/overview.png)
+![Overview: header, stat tiles, hit errors, strain and pp](screenshots/overview.png)
 ![Overview charts: hit errors, distribution, accuracy/combo, health, aim scatter, overshoot](screenshots/overview-charts.png)
 ![Overview tables: patterns, fatigue, jumps by distance and angle, keys, simulation check](screenshots/overview-tables.png)
 ![Mistakes list with jump-to buttons](screenshots/overview-mistakes.png)
@@ -96,6 +87,9 @@ Load several replays (yours or other players') for side-by-side stats, overlaid 
 Ghost cursors: another player's cursor (labelled) drawn in the player next to your own:
 
 <img src="screenshots/ghosts.png" alt="Ghost cursor of a second replay" width="560">
+
+### history
+Every replay you open (and, opt-in, every replay in watched folders) is summarised in a local history: UR, mean error, aim error, accuracy, misses, star rating and pp over time, filterable by map and mods. Clicking a map lists all attempts on it, and one button opens them in Compare with ghost cursors.
 
 ### settings
 Laid out like lazer's settings overlay:
@@ -148,17 +142,18 @@ Press **F1** for keyboard shortcuts. The main ones:
 
 ### osu! API (optional)
 
-Set `OSU_CLIENT_ID` and `OSU_CLIENT_SECRET` from an OAuth application at <https://osu.ppy.sh/home/account/edit>. The app uses the client-credentials grant and follows the API terms of use:
+Create an OAuth application at <https://osu.ppy.sh/home/account/edit> and enter its client ID and secret in Settings → Online (stored in a file only you can read), or set `OSU_CLIENT_ID` and `OSU_CLIENT_SECRET`. The app uses the client-credentials grant and follows the API terms of use:
 - one request at a time, at least 1.1 s apart and at most 50 per minute (the documented limit is 60/min);
 - every response cached on disk, including "not found" results, with long TTLs, so the same map or player is never re-requested;
 - exponential backoff on HTTP 429 or 5xx;
 - the token cached on disk (mode 0600) until it expires.
 
 It looks up:
-- the beatmap by checksum (metadata, star rating, cover);
+- the beatmap by checksum (metadata, ranked status, cover);
 - the player profile (rank, pp, avatar);
-- difficulty attributes for DT/HR/etc.;
 - missing `.osu` files.
+
+Star rating and pp don't need the API.
 
 Request counts are shown in Settings → Online.
 
@@ -187,6 +182,7 @@ Developer helpers:
 - Each replay is re-judged with the rules it was played under: osu!stable rules for stable replays and lazer replays with the Classic mod, lazer's own rules (slider head accuracy, start-time note lock, slider end leniency, spinner bonus) otherwise. The Overview tab compares the re-simulated counts with the replay's own.
 - On a test set of 10 real lazer replays (about 11,000 objects), all 10 match the recorded 300/100/50/miss counts and 9 match max combo. 8 also match ticks, slider ends and spinner bonus exactly; the other two are off by 2 slider ends (and 1 tick). Those last few can't be settled from a replay: it stores frame times rounded to 1 ms and cursor movement at 60 Hz, while the game judged at its full frame rate.
 - `cargo run --release --example inspect -- --batch <folder>` prints this comparison for every replay in a folder.
+- Star rating matches lazer's own test values and the API for every map and mod combination tried (NM, HR, DT, HT, EZ, HD, FL, HD+FL, HD+HR+DT; within 0.0001★). pp matches the website for all 8 test scores that have pp (within 0.01). Not ported: the score-based miss estimate lazer uses for scores set on osu!stable, so pp for stable plays with combo breaks can be slightly off.
 - Only osu!standard replays are supported. Taiko, catch and mania replays are detected and reported.
 
 ## Roadmap
