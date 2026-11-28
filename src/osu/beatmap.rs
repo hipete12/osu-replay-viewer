@@ -255,6 +255,32 @@ impl Beatmap {
         sv
     }
 
+    /// Whether sliders starting at `time` get ticks (lazer's `GenerateTicks`: false under a NaN inherited point).
+    pub fn generate_ticks_at(&self, time: f64) -> bool {
+        let mut generate = true;
+        let mut i = 0;
+        let tps = &self.timing_points;
+        while i < tps.len() && tps[i].time <= time {
+            let t = tps[i].time;
+            let mut group = None;
+            let mut has_uninherited = false;
+            while i < tps.len() && tps[i].time == t {
+                if tps[i].uninherited {
+                    has_uninherited = true;
+                } else {
+                    group = Some(!tps[i].beat_length.is_nan());
+                }
+                i += 1;
+            }
+            if let Some(g) = group {
+                generate = g;
+            } else if has_uninherited {
+                generate = true;
+            }
+        }
+        generate
+    }
+
     pub fn kiai_sections(&self) -> Vec<(f64, f64)> {
         let mut out = Vec::new();
         let mut start: Option<f64> = None;
@@ -314,10 +340,11 @@ fn parse_timing_point(line: &str, offset: f64) -> Option<TimingPoint> {
     let volume = p.get(5).and_then(|v| v.parse::<u32>().ok()).unwrap_or(100);
     let uninherited = p.get(6).map(|v| v.starts_with('1')).unwrap_or(true);
     let effects = p.get(7).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-    let beat_length = if uninherited { beat_length.clamp(6.0, 60000.0) } else { beat_length };
-    if beat_length.is_nan() {
+    // An inherited NaN point is kept: lazer reads it as SV 1 that disables slider ticks.
+    if beat_length.is_nan() && uninherited {
         return None;
     }
+    let beat_length = if uninherited { beat_length.clamp(6.0, 60000.0) } else { beat_length };
     Some(TimingPoint { time, beat_length, meter, uninherited, kiai: effects & 1 != 0, volume })
 }
 
@@ -677,7 +704,7 @@ impl PlayableBeatmap {
                     let velocity = 100.0 * beatmap.difficulty.slider_multiplier / (tp_beat * bpm_multiplier);
                     let scoring_distance = velocity * tp_beat;
                     let tick_multiplier = if beatmap.format_version < 8 { 1.0 / sv } else { 1.0 };
-                    let tick_distance = scoring_distance / beatmap.difficulty.slider_tick_rate * tick_multiplier;
+                    let tick_distance = if beatmap.generate_ticks_at(raw.time) { scoring_distance / beatmap.difficulty.slider_tick_rate * tick_multiplier } else { f64::INFINITY };
                     let span_count = (*slides).max(1);
                     let span_duration = if velocity > 0.0 { path.distance / velocity } else { 0.0 };
                     let nested = generate_slider_events(raw.time, span_duration, velocity, tick_distance, path.distance, span_count);
