@@ -360,6 +360,7 @@ fn parse_curve(s: &str, head: Vec2) -> Vec<ControlPoint> {
     let mut first_type: Option<CurveType> = None;
     let mut pending: Option<CurveType> = None;
     let mut current_type = CurveType::Bezier;
+    let mut implicit_split = false;
     let point_tokens: Vec<(usize, &str)> = tokens.iter().enumerate().filter(|(_, t)| t.contains(':')).map(|(i, t)| (i, *t)).collect();
     let last_point_token = point_tokens.last().map(|(i, _)| *i);
 
@@ -390,13 +391,18 @@ fn parse_curve(s: &str, head: Vec2) -> Vec<ControlPoint> {
             continue;
         }
         let is_last = Some(i) == last_point_token;
+        // The last point of a segment (followed by an explicit type) can't start an implicit segment.
+        let before_explicit = tokens.get(i + 1).is_some_and(|t| !t.contains(':') && CurveType::from_token(t).is_some());
         let duplicate = points.last().map(|p| p.pos) == Some(pos);
-        if duplicate && !is_last {
+        if duplicate && !is_last && !before_explicit {
             // Implicit segment (legacy "red anchor"). Legacy catmull doesn't support segments.
             if current_type != CurveType::Catmull || points.len() == 1 {
                 let last = points.last_mut().unwrap();
                 if last.kind.is_none() {
                     last.kind = Some(current_type);
+                    if points.len() > 1 {
+                        implicit_split = true;
+                    }
                 }
                 continue;
             }
@@ -405,6 +411,14 @@ fn parse_curve(s: &str, head: Vec2) -> Vec<ControlPoint> {
     }
     let kind = first_type.unwrap_or(CurveType::Bezier);
     points[0].kind = Some(kind);
+    // Legacy perfect curves with implicit segments are treated as bezier (matches stable).
+    if kind == CurveType::Perfect && implicit_split {
+        for p in points.iter_mut() {
+            if p.kind == Some(CurveType::Perfect) {
+                p.kind = Some(CurveType::Bezier);
+            }
+        }
+    }
     // Legacy perfect curves need exactly 3 points; otherwise they are treated as bezier.
     if kind == CurveType::Perfect && points.len() != 3 && points.iter().skip(1).all(|p| p.kind.is_none()) {
         points[0].kind = Some(CurveType::Bezier);
@@ -953,6 +967,30 @@ SliderTickRate:1
         assert_eq!(cps.len(), 4);
         assert_eq!(cps[1].kind, Some(CurveType::Perfect));
         assert_eq!(cps[3].kind, Some(CurveType::Linear));
+    }
+
+    /// Mirrors `LegacyBeatmapDecoderTest` expectations for multi-segment-slider.osu in ppy/osu.
+    #[test]
+    fn multi_segment_edge_cases_match_lazer() {
+        let kinds = |s: &str| parse_curve(s, Vec2::ZERO).iter().map(|c| (c.pos.x as i32, c.pos.y as i32, c.kind)).collect::<Vec<_>>();
+        use CurveType::*;
+        // Last control point in segment duplicated (kept as a duplicate, not a new segment).
+        assert_eq!(
+            kinds("B|1:1|2:2|3:3|3:3|B|4:4|5:5"),
+            vec![(0, 0, Some(Bezier)), (1, 1, None), (2, 2, None), (3, 3, None), (3, 3, None), (4, 4, Some(Bezier)), (5, 5, None)]
+        );
+        // Implicit perfect-curve multi-segment converts to bezier.
+        assert_eq!(
+            kinds("P|75:145|170:75|170:75|300:145|410:20"),
+            vec![(0, 0, Some(Bezier)), (75, 145, None), (170, 75, Some(Bezier)), (300, 145, None), (410, 20, None)]
+        );
+        // Explicit perfect-curve multi-segment stays perfect.
+        assert_eq!(
+            kinds("P|75:145|P|170:75|300:145|410:20"),
+            vec![(0, 0, Some(Perfect)), (75, 145, None), (170, 75, Some(Perfect)), (300, 145, None), (410, 20, None)]
+        );
+        // Last control point duplicated.
+        assert_eq!(kinds("B|1:1|2:2|3:3|3:3"), vec![(0, 0, Some(Bezier)), (1, 1, None), (2, 2, None), (3, 3, None), (3, 3, None)]);
     }
 
     #[test]

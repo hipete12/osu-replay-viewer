@@ -447,3 +447,46 @@ mod analysis_tests {
         assert!(a.keys.stream_alternation.unwrap() > 0.9);
     }
 }
+
+#[cfg(test)]
+mod real_map_tests {
+    use super::*;
+    use crate::analysis::judge::{Judgement, simulate};
+    use crate::osu::beatmap::Beatmap;
+    use std::path::Path;
+
+    /// A perfect synthetic play on real ranked maps (from ppy/osu's test resources, if present)
+    /// must be judged as all 300s with no slider breaks.
+    #[test]
+    fn perfect_play_on_real_maps() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../official_repos/osu/osu.Game.Tests/Resources");
+        let Ok(entries) = std::fs::read_dir(&dir) else { return };
+        let params = SynthParams { timing_bias: 0.0, timing_sigma: 0.0, aim_sigma: 0.0, overshoot: 0.0, fatigue: 0.0, frame_interval: 8.0, ..Default::default() };
+        let mut checked = 0;
+        let mut failures = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("osu") {
+                continue;
+            }
+            let Ok(b) = Beatmap::load(&path) else { continue };
+            if b.mode != 0 || b.hit_objects.len() < 3 {
+                continue;
+            }
+            let p = PlayableBeatmap::new(&b, &ModSet::from_legacy(LegacyMods(0)));
+            // Decoder test maps sometimes overlap objects in time, which no player can follow.
+            if p.objects.windows(2).any(|w| w[1].start_time < w[0].end_time) {
+                continue;
+            }
+            let r = synth_replay(&p, &b.md5, &params);
+            let sim = simulate(&p, &r.frames);
+            checked += 1;
+            let bad: Vec<_> = sim.results.iter().filter(|x| x.judgement != Judgement::Great).map(|x| (x.index, x.judgement, x.miss_reason)).take(5).collect();
+            if !bad.is_empty() || sim.counts.slider_breaks > 0 {
+                failures.push(format!("{}: {} non-300, {} slider breaks, e.g. {:?}", path.file_name().unwrap().to_string_lossy(), sim.results.iter().filter(|x| x.judgement != Judgement::Great).count(), sim.counts.slider_breaks, bad));
+            }
+        }
+        assert!(failures.is_empty(), "checked {checked} maps:\n{}", failures.join("\n"));
+        eprintln!("perfect play verified on {checked} real maps");
+    }
+}

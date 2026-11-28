@@ -11,7 +11,18 @@ use std::path::Path;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (beatmap, mut replay) = match (args.first(), args.get(1)) {
+    let (beatmap, mut replay) = match (args.first().map(String::as_str), args.get(1)) {
+        (Some("--synth"), Some(b)) => {
+            // Perfect synthetic play on the given map (useful to sanity-check the simulation).
+            let b = Beatmap::load(Path::new(b))?;
+            let p = PlayableBeatmap::new(&b, &ModSet::from_legacy(LegacyMods(0)));
+            let params = synth::SynthParams { timing_bias: 0.0, timing_sigma: 0.0, aim_sigma: 0.0, overshoot: 0.0, fatigue: 0.0, frame_interval: 8.0, ..Default::default() };
+            let r = synth::synth_replay(&p, &b.md5, &params);
+            for (i, o) in p.objects.iter().enumerate() {
+                println!("obj #{} {:?} {}..{} pos=({:.0},{:.0}) dist={:.0}", i + 1, o.kind, o.start_time, o.end_time, o.pos.x, o.pos.y, o.slider.as_ref().map(|s| s.path.distance).unwrap_or(0.0));
+            }
+            (b, r)
+        }
         (Some(r), Some(b)) => (Beatmap::load(Path::new(b))?, Replay::load(Path::new(r))?),
         _ => {
             let b = Beatmap::parse(synth::demo_beatmap_text().as_bytes())?;
