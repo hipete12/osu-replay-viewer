@@ -418,3 +418,27 @@ mod tests {
         assert_eq!(sim_a.counts.miss, sim_b.counts.miss);
     }
 }
+
+#[cfg(test)]
+mod analysis_tests {
+    use super::*;
+    use crate::analysis::stats::{Pattern, analyse};
+    use crate::osu::beatmap::Beatmap;
+
+    #[test]
+    fn analysis_detects_planted_habits() {
+        let b = Beatmap::parse(demo_beatmap_text().as_bytes()).unwrap();
+        let p = PlayableBeatmap::new(&b, &ModSet::from_legacy(LegacyMods(0)));
+        let params = SynthParams { timing_bias: -12.0, timing_sigma: 6.0, aim_sigma: 2.0, overshoot: 8.0, fatigue: 0.0, ..Default::default() };
+        let r = synth_replay(&p, &b.md5, &params);
+        let a = analyse(&b, &p, &r);
+        assert!(a.sim_matches_replay);
+        assert!(a.timing.mean < -8.0, "{}", a.timing.mean);
+        let jumps = a.patterns.iter().find(|x| x.pattern == Some(Pattern::Jump)).unwrap();
+        assert!(jumps.objects > 10);
+        assert!(jumps.mean_along > 4.0, "overshoot {}", jumps.mean_along);
+        assert!(a.patterns.iter().any(|x| x.pattern == Some(Pattern::Stream) && x.objects >= 20));
+        assert!(a.insights.iter().any(|i| i.title.contains("early")), "{:#?}", a.insights.iter().map(|i| &i.title).collect::<Vec<_>>());
+        assert!(a.keys.stream_alternation.unwrap() > 0.9);
+    }
+}
