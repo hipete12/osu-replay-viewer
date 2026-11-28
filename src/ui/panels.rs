@@ -393,6 +393,11 @@ fn current_object(ui: &mut egui::Ui, ctx: &PanelCtx) {
                 ui.label(RichText::new("Cursor arrived").color(p.light3));
                 ui.label(lead.map(|l| format!("{l:.0}ms before click")).unwrap_or("–".into()));
                 ui.end_row();
+                if let Some(r) = ctx.analysis.reaction.get(i) {
+                    ui.label(RichText::new("Reaction").color(p.light3)).on_hover_text("The note appeared after the previous one was done: time until the cursor started moving towards it");
+                    ui.label(format!("{:.0}ms after it appeared", r.reaction));
+                    ui.end_row();
+                }
             }
     });
     if judged

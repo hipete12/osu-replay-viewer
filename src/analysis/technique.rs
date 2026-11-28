@@ -120,3 +120,82 @@ pub fn sliders(map: &PlayableBeatmap, sim: &Simulation, frames: &[ReplayFrame]) 
     out.sort_by_key(|s| s.object);
     SliderTechnique { sliders: out }
 }
+
+// ---------------------------------------------------------------- Reaction
+
+/// Reaction to a note appearing. Only measured for notes that appeared after the previous note was done:
+/// otherwise the cursor is still busy (or already heading the same way), and movement towards the note says
+/// nothing about when it was read.
+#[derive(Clone, Copy, Debug)]
+pub struct ReactionSample {
+    pub object: usize,
+    /// When the note appeared (start − preempt, map time).
+    pub appear: f64,
+    /// When the cursor started moving towards it (map time).
+    pub onset: f64,
+    /// `onset − appear` in real-time ms.
+    pub reaction: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Reaction {
+    pub samples: Vec<ReactionSample>,
+    /// Approach time in real-time ms.
+    pub preempt: f64,
+}
+
+impl Reaction {
+    pub fn get(&self, object: usize) -> Option<&ReactionSample> {
+        self.samples.binary_search_by_key(&object, |s| s.object).ok().map(|i| &self.samples[i])
+    }
+    /// Median reaction (and sample count) for notes appearing in `[from, to)`.
+    pub fn median(&self, from: f64, to: f64) -> Option<(f64, usize)> {
+        let v: Vec<f64> = self.samples.iter().filter(|s| s.appear >= from && s.appear < to).map(|s| s.reaction).collect();
+        let n = v.len();
+        median(v).map(|m| (m, n))
+    }
+}
+
+pub fn reaction(map: &PlayableBeatmap, sim: &Simulation, frames: &[ReplayFrame]) -> Reaction {
+    let preempt = map.difficulty.preempt;
+    let rate = map.difficulty.rate.max(0.01);
+    let radius = map.difficulty.radius;
+    let mut samples = Vec::new();
+    for i in 1..map.objects.len() {
+        let (prev, o) = (&map.objects[i - 1], &map.objects[i]);
+        if o.kind == ObjectKind::Spinner {
+            continue;
+        }
+        let Some(hit) = sim.results[i].hit else { continue };
+        let appear = o.start_time - preempt;
+        let prev_done = match (&sim.results[i - 1].hit, prev.kind) {
+            (_, ObjectKind::Slider | ObjectKind::Spinner) => prev.end_time,
+            (Some(h), _) => h.time,
+            (None, _) => prev.start_time,
+        };
+        if prev_done > appear || appear >= hit.time {
+            continue;
+        }
+        // Onset: the last distance peak before the cursor has closed 15% of the way from it.
+        let dist = |t: f64| cursor_at(frames, t).0.distance(o.pos);
+        let a = frames.partition_point(|f| f.time < appear);
+        let b = frames.partition_point(|f| f.time <= hit.time);
+        let mut peak = (appear, dist(appear));
+        let mut onset = None;
+        for f in &frames[a..b] {
+            let d = dist(f.time);
+            if d >= peak.1 {
+                peak = (f.time, d);
+            } else if d <= peak.1 * 0.85 {
+                onset = Some(peak);
+                break;
+            }
+        }
+        let Some((onset, from_distance)) = onset else { continue };
+        if from_distance < radius * 2.0 {
+            continue;
+        }
+        samples.push(ReactionSample { object: i, appear, onset, reaction: (onset - appear) / rate });
+    }
+    Reaction { samples, preempt: preempt / rate }
+}

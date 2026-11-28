@@ -364,9 +364,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Technique ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| slider_card(ui, &p, &a, map.difficulty.radius, &mut app.settings.chart_styles));
-                theme::card(&p).show(&mut cols[1], |ui| {
-                    ui.set_min_height(1.0);
-                });
+                theme::card(&p).show(&mut cols[1], |ui| reaction_card(ui, &p, &a, &mut app.settings.chart_styles, &mut jump));
             });
             ui.add_space(10.0);
             // ---------- Tables ----------
@@ -608,6 +606,57 @@ fn slider_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, radius: f32, styles
         }
         if ch.shown("36 ms") {
             pu.vline(VLine::new("36 ms", 36.0).color(ch.colour("36 ms")).width(ch.size("36 ms")));
+        }
+    });
+}
+
+fn reaction_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, styles: &mut std::collections::BTreeMap<String, crate::settings::ChartStyle>, jump: &mut Option<f64>) {
+    let r = &a.reaction;
+    let def = ChartDef::new("overview.reaction", "Reaction", 130.0).bars("notes", theme::PINK, 0.9).marker("hit time", with_alpha(theme::YELLOW, 0.6), 1.0);
+    let ch = chart_style::title(ui, p, styles, def);
+    ui.label(theme::subtle(p, "Notes appearing after the previous one was done")).on_hover_text("Time from the note appearing until the cursor started moving towards it. Other notes are skipped: the cursor is still busy when they appear.");
+    if r.samples.is_empty() {
+        ui.label(theme::subtle(p, "None in this replay"));
+        return;
+    }
+    let fmt = |m: Option<(f64, usize)>| m.map(|(v, n)| format!("{v:.0} ms ({n})")).unwrap_or("–".into());
+    ui.columns(2, |c| {
+        egui::Grid::new("reaction-grid").num_columns(2).spacing([16.0, 3.0]).show(&mut c[0], |ui| {
+            let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                ui.label(RichText::new(k).color(p.light2));
+                ui.label(RichText::new(v).color(p.content1));
+                ui.end_row();
+            };
+            row(ui, "Median", fmt(r.median(f64::MIN, f64::MAX)));
+            let mut v: Vec<f64> = r.samples.iter().map(|s| s.reaction).collect();
+            v.sort_by(f64::total_cmp);
+            row(ui, "Fastest 10%", format!("{:.0} ms", v[v.len() / 10]));
+            row(ui, "Approach time", format!("{:.0} ms", r.preempt));
+        });
+        egui::Grid::new("reaction-sections").num_columns(2).spacing([16.0, 3.0]).show(&mut c[1], |ui| {
+            for sec in &a.sections {
+                if ui.link(format!("{}–{}", fmt_time(sec.start), fmt_time(sec.end))).clicked() {
+                    *jump = Some(sec.start);
+                }
+                ui.label(fmt(r.median(sec.start, sec.end)));
+                ui.end_row();
+            }
+        });
+    });
+    // Histogram, 20 ms bins over the approach time.
+    let bin = 20.0;
+    let nb = (r.preempt / bin).ceil() as usize + 1;
+    let mut counts = vec![0u32; nb];
+    for s in &r.samples {
+        counts[((s.reaction / bin).max(0.0) as usize).min(nb - 1)] += 1;
+    }
+    let bars: Vec<Bar> = counts.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * bin + bin / 2.0, c as f64).width(bin * ch.size("notes") as f64).fill(ch.colour("notes"))).collect();
+    ch.plot("reaction-hist").allow_scroll(false).allow_drag(false).allow_zoom(false).x_axis_formatter(|m, _| format!("{:.0} ms", m.value)).show(ui, |pu| {
+        if ch.shown("notes") {
+            pu.bar_chart(BarChart::new("notes", bars));
+        }
+        if ch.shown("hit time") {
+            pu.vline(VLine::new("hit time", r.preempt).color(ch.colour("hit time")).width(ch.size("hit time")));
         }
     });
 }
