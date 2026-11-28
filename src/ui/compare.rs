@@ -4,8 +4,9 @@ use super::app::{App, SessionStatus, Tab};
 use super::theme::{self, with_alpha};
 use crate::analysis::fmt_time;
 use crate::analysis::stats::rolling_timing;
-use egui::RichText;
-use egui_plot::{Legend, Line, Plot, PlotPoints};
+use egui::{Color32, RichText};
+use super::chart_style::{self, ChartDef};
+use egui_plot::{Line, PlotPoints};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
@@ -94,8 +95,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let mut jump = None;
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Hit error distributions");
-                    Plot::new("cmp-dist").height(240.0).allow_scroll(false).legend(Legend::default()).show(ui, |pu| {
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("compare.dist", "Hit error distributions", 240.0).legend().line("replays", Color32::WHITE, 2.0).no_colour());
+                    ch.plot("cmp-dist").allow_scroll(false).show(ui, |pu| {
                         for s in &ready {
                             let a = s.analysis.as_ref().unwrap();
                             let bin = 2.0;
@@ -105,19 +106,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             }
                             let n = a.hits.len().max(1) as f64;
                             let pts: Vec<[f64; 2]> = bins.iter().map(|(&b, &c)| [(b as f64 + 0.5) * bin, c as f64 / n * 100.0]).collect();
-                            pu.line(Line::new(format!("{} ({})", s.replay.player, s.replay.mods.display()), PlotPoints::new(pts)).color(s.colour).width(2.0));
+                            pu.line(Line::new(format!("{} ({})", s.replay.player, s.replay.mods.display()), PlotPoints::new(pts)).color(s.colour).width(ch.size("replays")));
                         }
                     });
                     ui.label(theme::subtle(&p, "% of hits per 2 ms"));
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
-                    theme::section_title(ui, &p, "Rolling unstable rate");
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("compare.ur", "Rolling unstable rate", 240.0).legend().line("replays", Color32::WHITE, 1.6).no_colour());
                     let window = app.settings.rolling_window;
-                    let resp = Plot::new("cmp-ur").height(240.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                    let resp = ch.plot("cmp-ur").allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         for s in &ready {
                             let a = s.analysis.as_ref().unwrap();
                             let pts: Vec<[f64; 2]> = rolling_timing(&a.hits, window).iter().map(|r| [r.0, r.2]).collect();
-                            pu.line(Line::new(s.replay.player.clone(), PlotPoints::new(pts)).color(s.colour).width(1.6));
+                            pu.line(Line::new(s.replay.player.clone(), PlotPoints::new(pts)).color(s.colour).width(ch.size("replays")));
                         }
                         pu.pointer_coordinate()
                     });
@@ -132,12 +133,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if same.len() >= 2 {
                 ui.add_space(10.0);
                 theme::card(&p).show(ui, |ui| {
-                    theme::section_title(ui, &p, "Hit error per note");
-                    let resp = Plot::new("cmp-objects").height(260.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("compare.objects", "Hit error per note", 260.0).legend().line("replays", Color32::WHITE, 1.2).no_colour());
+                    let resp = ch.plot("cmp-objects").allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         for s in &same {
                             let a = s.analysis.as_ref().unwrap();
                             let pts: Vec<[f64; 2]> = a.hits.iter().map(|h| [h.time, h.error]).collect();
-                            pu.line(Line::new(s.replay.player.clone(), PlotPoints::new(pts)).color(with_alpha(s.colour, 0.8)).width(1.2));
+                            pu.line(Line::new(s.replay.player.clone(), PlotPoints::new(pts)).color(with_alpha(s.colour, 0.8)).width(ch.size("replays")));
                         }
                         pu.pointer_coordinate()
                     });

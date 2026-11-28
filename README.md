@@ -88,6 +88,8 @@ Ghost cursors: another player's cursor (labelled) drawn in the player next to yo
 
 <img src="screenshots/ghosts.png" alt="Ghost cursor of a second replay" width="560">
 
+Every chart and live panel has a small ⚙ button that opens a style toolbox: colour, point size or line width, and visibility per series, plus height, legend and grid for charts. Changes are saved per chart, and Reset restores the defaults.
+
 ### history
 Every replay you open (and, opt-in, every replay in watched folders) is summarised in a local history: UR, mean error, aim error, accuracy, misses, star rating and pp over time, filterable by map and mods. Clicking a map lists all attempts on it, and one button opens them in Compare with ghost cursors.
 
@@ -139,6 +141,8 @@ Press **F1** for keyboard shortcuts. The main ones:
 | Shift + ← / → | previous/next note |
 | , / . | previous/next mistake |
 | [ / ] | slower/faster |
+| A / B | set loop start / end (or drag the handles on the seek bar) |
+| L | loop the nearest mistake; again to stop |
 
 ### osu! API (optional)
 

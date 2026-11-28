@@ -1,5 +1,6 @@
 //! Live, time-dependent analysis panels shown next to the replay player.
 
+use super::chart_style::{self, Chart, ChartDef};
 use super::theme::{self, Palette, with_alpha};
 use crate::analysis::Analysis;
 use crate::analysis::judge::{ClickOutcome, Judgement, Key, MissReason};
@@ -50,9 +51,49 @@ pub fn panel_height(kind: PanelKind) -> f32 {
     }
 }
 
+/// Style toolbox entries for the custom-drawn panels.
+fn panel_style(kind: PanelKind) -> Option<ChartDef> {
+    let judgements = |d: ChartDef, size: f32| d.points("300", theme::BLUE, size).points("100", theme::GREEN_LIGHT, size).points("50", theme::YELLOW, size);
+    Some(match kind {
+        PanelKind::HitScatter => judgements(ChartDef::panel("panel.scatter", kind.title()), 3.5).marker("mean", theme::PINK, 2.0),
+        PanelKind::TimingBar => judgements(ChartDef::panel("panel.timing", kind.title()), 2.5).line("ticks", Color32::WHITE, 2.0).no_colour().marker("mean", theme::PINK, 6.0).line("trace", Color32::from_white_alpha(170), 1.5),
+        PanelKind::KeyTimeline => ChartDef::panel("panel.keys", kind.title())
+            .bars("K1 / M1", theme::PINK, 1.0)
+            .bars("K2 / M2", theme::BLUE, 1.0)
+            .bars("notelocked", theme::ORANGE, 1.0)
+            .bars("shaken", theme::RED_LIGHT, 1.0)
+            .points("notes", Color32::WHITE, 4.5)
+            .no_colour(),
+        PanelKind::CursorSpeed => ChartDef::panel("panel.speed", kind.title()).line("speed", theme::BLUE, 2.0).line("upcoming", with_alpha(theme::BLUE, 0.3), 1.2),
+        PanelKind::AimAnalysis => judgements(ChartDef::panel("panel.aim", kind.title()), 4.0).marker("mean", theme::PINK, 5.0).bars("lead bars", Color32::WHITE, 1.0).no_colour(),
+        PanelKind::TapRhythm => ChartDef::panel("panel.rhythm", kind.title()).bars("on time", theme::BLUE, 1.0).bars("late", theme::YELLOW, 1.0).bars("early", theme::PINK, 1.0),
+        PanelKind::Slider => ChartDef::panel("panel.slider", kind.title())
+            .line("distance", theme::BLUE, 1.8)
+            .points("part hit", theme::GREEN_LIGHT, 4.0)
+            .points("part missed", theme::RED, 4.0)
+            .marker("follow circle", with_alpha(theme::YELLOW, 0.6), 1.0)
+            .bars("tracking", with_alpha(theme::GREEN, 0.12), 1.0)
+            .line("spinner RPM", theme::PINK, 2.0),
+        PanelKind::LiveStats | PanelKind::CurrentObject => return None,
+    })
+}
+
+/// Judgement colour as styled in this panel (misses keep the theme colour).
+fn jcol(ch: &Chart, j: Judgement) -> Color32 {
+    match j {
+        Judgement::Great | Judgement::Ok | Judgement::Meh => ch.colour(j.label()),
+        Judgement::Miss => theme::judgement_colour(j),
+    }
+}
+
+fn jshown(ch: &Chart, j: Judgement) -> bool {
+    j == Judgement::Miss || ch.shown(j.label())
+}
+
 pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: &mut Settings, min_height: f32) {
     let p = ctx.palette;
     theme::card(p).show(ui, |ui| {
+        let mut chart = None;
         ui.set_min_height(min_height.max(panel_height(kind)));
         ui.set_width(ui.available_width());
         egui::Sides::new().show(
@@ -60,7 +101,11 @@ pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: 
             |ui| {
                 ui.label(RichText::new(kind.title()).font(theme::bold(14.5)).color(p.content1)).on_hover_text(kind.description());
             },
-            |ui| match kind {
+            |ui| {
+                if let Some(def) = panel_style(kind) {
+                    chart = Some(chart_style::button(ui, p, &mut settings.chart_styles, def));
+                }
+                match kind {
                 PanelKind::HitScatter => {
                     ui.add(egui::DragValue::new(&mut settings.scatter_history).range(1..=500).prefix("last ")).on_hover_text("Number of recent hits shown");
                     ui.toggle_value(&mut settings.scatter_movement_frame, "⟳ travel").on_hover_text(
@@ -74,19 +119,21 @@ pub fn show_panel(ui: &mut egui::Ui, kind: PanelKind, ctx: &PanelCtx, settings: 
                     ui.add(egui::DragValue::new(&mut settings.timeline_window_ms).range(250.0..=10000.0).speed(50.0).suffix(" ms")).on_hover_text("Time window shown");
                 }
                 _ => {}
+                }
             },
         );
+        let ch = chart.unwrap_or_else(|| chart_style::button_less(ChartDef::panel("panel.none", "")));
         ui.add_space(4.0);
         match kind {
             PanelKind::LiveStats => live_stats(ui, ctx),
-            PanelKind::HitScatter => hit_scatter(ui, ctx, settings),
-            PanelKind::TimingBar => timing(ui, ctx, settings),
+            PanelKind::HitScatter => hit_scatter(ui, ctx, settings, &ch),
+            PanelKind::TimingBar => timing(ui, ctx, settings, &ch),
             PanelKind::CurrentObject => current_object(ui, ctx),
-            PanelKind::KeyTimeline => key_timeline(ui, ctx, settings),
-            PanelKind::CursorSpeed => cursor_speed(ui, ctx, settings),
-            PanelKind::AimAnalysis => aim_analysis(ui, ctx, settings),
-            PanelKind::TapRhythm => tap_rhythm(ui, ctx),
-            PanelKind::Slider => slider_spinner(ui, ctx),
+            PanelKind::KeyTimeline => key_timeline(ui, ctx, settings, &ch),
+            PanelKind::CursorSpeed => cursor_speed(ui, ctx, settings, &ch),
+            PanelKind::AimAnalysis => aim_analysis(ui, ctx, settings, &ch),
+            PanelKind::TapRhythm => tap_rhythm(ui, ctx, &ch),
+            PanelKind::Slider => slider_spinner(ui, ctx, &ch),
         }
     });
 }
@@ -148,7 +195,7 @@ fn live_stats(ui: &mut egui::Ui, ctx: &PanelCtx) {
     });
 }
 
-fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
+fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings, ch: &Chart) {
     let p = ctx.palette;
     let hits = ctx.past_hits();
     let n = settings.scatter_history.max(1);
@@ -184,11 +231,15 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         };
         let mut hovered: Option<&HitSample> = None;
         for (k, h) in recent.iter().enumerate() {
+            if !jshown(ch, h.judgement) {
+                continue;
+            }
             let age = (recent.len() - 1 - k) as f32 / recent.len().max(1) as f32;
             let pos = to_screen(h);
             let newest = k + 1 == recent.len();
-            let col = theme::judgement_colour(h.judgement);
-            painter.circle_filled(pos, if newest { 6.0 } else { 3.5 }, with_alpha(col, 1.0 - age * 0.75));
+            let col = jcol(ch, h.judgement);
+            let size = if h.judgement == Judgement::Miss { 3.5 } else { ch.size(h.judgement.label()) };
+            painter.circle_filled(pos, if newest { size * 1.7 } else { size }, with_alpha(col, 1.0 - age * 0.75));
             if newest {
                 painter.circle_stroke(pos, 9.0, Stroke::new(1.5, Color32::WHITE));
             }
@@ -196,14 +247,15 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
                 hovered = Some(h);
             }
         }
-        if !recent.is_empty() {
+        if !recent.is_empty() && ch.shown("mean") {
             let (sx, sy) = recent.iter().fold((0.0f32, 0.0f32), |(ax, ay), h| {
                 let q = to_screen(h) - c;
                 (ax + q.x, ay + q.y)
             });
             let m = c + vec2(sx, sy) / recent.len() as f32;
-            painter.line_segment([m - vec2(6.0, 0.0), m + vec2(6.0, 0.0)], Stroke::new(2.0, theme::PINK));
-            painter.line_segment([m - vec2(0.0, 6.0), m + vec2(0.0, 6.0)], Stroke::new(2.0, theme::PINK));
+            let stroke = Stroke::new(ch.size("mean"), ch.colour("mean"));
+            painter.line_segment([m - vec2(6.0, 0.0), m + vec2(6.0, 0.0)], stroke);
+            painter.line_segment([m - vec2(0.0, 6.0), m + vec2(0.0, 6.0)], stroke);
         }
         if let Some(h) = hovered {
             resp.on_hover_text(format!("Object #{}\n{:+.1}ms · {:.1}px from centre\nalong {:+.1}px / across {:+.1}px", h.object + 1, h.error, h.offset.length(), h.along, h.perp));
@@ -226,7 +278,7 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
                 let col = if mean_along.abs() > radius * 0.12 { theme::YELLOW } else { p.content1 };
                 kv(ui, p, "Along travel", format!("{:+.1}px", mean_along), col);
                 if let Some(h) = recent.last() {
-                    kv(ui, p, "Last hit", format!("{:.1}px", h.offset.length()), theme::judgement_colour(h.judgement));
+                    kv(ui, p, "Last hit", format!("{:.1}px", h.offset.length()), jcol(ch, h.judgement));
                 }
             });
             ui.add_space(4.0);
@@ -234,7 +286,7 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     });
 }
 
-fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
+fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings, ch: &Chart) {
     let p = ctx.palette;
     let d = ctx.map.difficulty;
     let hits = ctx.past_hits();
@@ -246,20 +298,25 @@ fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     let painter = ui.painter_at(rect);
     let c = rect.center();
     let px = rect.width() * 0.46 / d.window_50 as f32;
-    for (w, col) in [(d.window_50, theme::YELLOW), (d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
+    for (w, col) in [(d.window_50, ch.colour("50")), (d.window_100, ch.colour("100")), (d.window_300, ch.colour("300"))] {
         painter.rect_filled(Rect::from_center_size(c, vec2(w as f32 * px * 2.0, 8.0)), 4.0, with_alpha(col, 0.75));
     }
     painter.text(rect.left_bottom() + vec2(4.0, -2.0), Align2::LEFT_BOTTOM, "early", theme::regular(10.5), p.light3);
     painter.text(rect.right_bottom() + vec2(-4.0, -2.0), Align2::RIGHT_BOTTOM, "late", theme::regular(10.5), p.light3);
     painter.line_segment([c - vec2(0.0, 18.0), c + vec2(0.0, 18.0)], Stroke::new(2.0, Color32::WHITE));
     for (k, h) in recent.iter().enumerate() {
+        if !ch.shown("ticks") || !jshown(ch, h.judgement) {
+            continue;
+        }
         let age = (recent.len() - 1 - k) as f32 / recent.len().max(1) as f32;
         let x = c.x + (h.error as f32 * px).max(-rect.width() / 2.0 + 2.0).min((rect.width() / 2.0 - 2.0).max(0.0));
-        painter.line_segment([pos2(x, c.y - 14.0), pos2(x, c.y + 14.0)], Stroke::new(if k + 1 == recent.len() { 3.0 } else { 2.0 }, with_alpha(theme::judgement_colour(h.judgement), 1.0 - age * 0.8)));
+        let width = ch.size("ticks") * if k + 1 == recent.len() { 1.5 } else { 1.0 };
+        painter.line_segment([pos2(x, c.y - 14.0), pos2(x, c.y + 14.0)], Stroke::new(width, with_alpha(jcol(ch, h.judgement), 1.0 - age * 0.8)));
     }
-    if !recent.is_empty() {
+    if !recent.is_empty() && ch.shown("mean") {
         let x = c.x + ts.mean as f32 * px;
-        painter.add(egui::Shape::convex_polygon(vec![pos2(x, c.y - 16.0), pos2(x - 6.0, c.y - 23.0), pos2(x + 6.0, c.y - 23.0)], theme::PINK, Stroke::NONE));
+        let s = ch.size("mean");
+        painter.add(egui::Shape::convex_polygon(vec![pos2(x, c.y - 16.0), pos2(x - s, c.y - 16.0 - s * 7.0 / 6.0), pos2(x + s, c.y - 16.0 - s * 7.0 / 6.0)], ch.colour("mean"), Stroke::NONE));
     }
     // Sparkline of errors.
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
@@ -267,7 +324,7 @@ fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     painter.rect_filled(rect, 6.0, p.background5);
     let mid = rect.center().y;
     let yscale = rect.height() * 0.45 / d.window_50 as f32;
-    for (w, col) in [(d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
+    for (w, col) in [(d.window_100, ch.colour("100")), (d.window_300, ch.colour("300"))] {
         let band = Rect::from_x_y_ranges(rect.x_range(), (mid - w as f32 * yscale)..=(mid + w as f32 * yscale));
         painter.rect_filled(band, 0.0, with_alpha(col, 0.07));
     }
@@ -275,9 +332,14 @@ fn timing(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     if recent.len() >= 2 {
         let step = rect.width() / (recent.len() - 1) as f32;
         let pts: Vec<Pos2> = recent.iter().enumerate().map(|(k, h)| pos2(rect.left() + k as f32 * step, mid + (h.error as f32 * yscale).max(-rect.height() / 2.0).min((rect.height() / 2.0).max(0.0)))).collect();
-        painter.line(pts.clone(), Stroke::new(1.5, with_alpha(p.light1, 0.7)));
+        if ch.shown("trace") {
+            painter.line(pts.clone(), Stroke::new(ch.size("trace"), ch.colour("trace")));
+        }
         for (q, h) in pts.iter().zip(recent) {
-            painter.circle_filled(*q, 2.5, theme::judgement_colour(h.judgement));
+            if jshown(ch, h.judgement) {
+                let size = if h.judgement == Judgement::Miss { 2.5 } else { ch.size(h.judgement.label()) };
+                painter.circle_filled(*q, size, jcol(ch, h.judgement));
+            }
         }
     }
     painter.text(rect.left_top() + vec2(4.0, 2.0), Align2::LEFT_TOP, "early ↑", theme::regular(10.0), p.light3);
@@ -358,7 +420,7 @@ pub fn snap_label(snap: f64) -> String {
     if (best.0 - snap).abs() / best.0 < 0.08 { best.1.to_string() } else { format!("1/{snap:.1}") }
 }
 
-fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
+fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings, ch: &Chart) {
     let p = ctx.palette;
     let w = settings.timeline_window_ms;
     let (t0, t1) = (ctx.time - w * 0.6, ctx.time + w * 0.4);
@@ -390,7 +452,9 @@ fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         if o.kind != ObjectKind::Circle {
             painter.rect_filled(Rect::from_min_max(pos2(x_of(o.start_time), y - 3.0), pos2(x_of(o.end_time), y + 3.0)), 3.0, with_alpha(col, 0.35));
         }
-        painter.circle_filled(pos2(x_of(o.start_time), y), 4.5, col);
+        if ch.shown("notes") {
+            painter.circle_filled(pos2(x_of(o.start_time), y), ch.size("notes"), col);
+        }
         // Faint guide line across key rows.
         painter.line_segment([pos2(x_of(o.start_time), rect.top() + row_h), pos2(x_of(o.start_time), rect.bottom())], Stroke::new(1.0, with_alpha(col, 0.18)));
     }
@@ -406,17 +470,18 @@ fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         let y = rect.top() + row as f32 * row_h;
         let end = if c.release_time.is_finite() { c.release_time } else { ctx.time.max(c.time) };
         let end = if c.time <= ctx.time { end.min(ctx.time.max(c.time + 1.0)).max(c.time) } else { end };
-        let col = match c.key {
-            Key::K1 | Key::M1 => theme::PINK,
-            _ => theme::BLUE,
+        let series = match (c.outcome, c.key) {
+            (ClickOutcome::Notelocked(_), _) => "notelocked",
+            (ClickOutcome::Shaken(_), _) => "shaken",
+            (_, Key::K1 | Key::M1) => "K1 / M1",
+            _ => "K2 / M2",
         };
-        let col = match c.outcome {
-            ClickOutcome::Notelocked(_) => theme::ORANGE,
-            ClickOutcome::Shaken(_) => theme::RED_LIGHT,
-            _ => col,
-        };
+        if !ch.shown(series) {
+            continue;
+        }
         let alpha = if c.time > ctx.time { 0.3 } else { 0.9 };
-        painter.rect_filled(Rect::from_min_max(pos2(x_of(c.time), y + 4.0), pos2(x_of(end).max(x_of(c.time) + 2.0), y + row_h - 4.0)), 3.0, with_alpha(col, alpha));
+        let pad = 4.0 + (row_h - 8.0) * (1.0 - ch.size(series)) / 2.0;
+        painter.rect_filled(Rect::from_min_max(pos2(x_of(c.time), y + pad), pos2(x_of(end).max(x_of(c.time) + 2.0), y + row_h - pad)), 3.0, with_alpha(ch.colour(series), alpha));
     }
     let nx = x_of(ctx.time);
     painter.line_segment([pos2(nx, rect.top()), pos2(nx, rect.bottom())], Stroke::new(2.0, Color32::WHITE));
@@ -426,7 +491,7 @@ fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     }
 }
 
-fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
+fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings, ch: &Chart) {
     let p = ctx.palette;
     let w = settings.timeline_window_ms;
     let (t0, t1) = (ctx.time - w * 0.6, ctx.time + w * 0.4);
@@ -445,11 +510,11 @@ fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     }
     let past: Vec<Pos2> = slice.iter().filter(|x| x.0 <= ctx.time).map(|x| pos2(x_of(x.0), y_of(x.1))).collect();
     let future: Vec<Pos2> = slice.iter().filter(|x| x.0 >= ctx.time).map(|x| pos2(x_of(x.0), y_of(x.1))).collect();
-    if past.len() > 1 {
-        painter.line(past, Stroke::new(2.0, theme::BLUE));
+    if past.len() > 1 && ch.shown("speed") {
+        painter.line(past, Stroke::new(ch.size("speed"), ch.colour("speed")));
     }
-    if future.len() > 1 {
-        painter.line(future, Stroke::new(1.2, with_alpha(theme::BLUE, 0.3)));
+    if future.len() > 1 && ch.shown("upcoming") {
+        painter.line(future, Stroke::new(ch.size("upcoming"), ch.colour("upcoming")));
     }
     let nx = x_of(ctx.time);
     painter.line_segment([pos2(nx, rect.top()), pos2(nx, rect.bottom())], Stroke::new(2.0, Color32::WHITE));
@@ -459,7 +524,7 @@ fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     ui.label(theme::subtle(p, "px/s"));
 }
 
-fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
+fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings, ch: &Chart) {
     let p = ctx.palette;
     let radius = ctx.map.difficulty.radius;
     let hits = ctx.past_hits();
@@ -477,14 +542,19 @@ fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     painter.text(rect.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "short", theme::regular(10.0), p.light3);
     painter.text(rect.right_center() - vec2(4.0, 0.0), Align2::RIGHT_CENTER, "past", theme::regular(10.0), p.light3);
     for (k, h) in recent.iter().enumerate() {
+        if !jshown(ch, h.judgement) {
+            continue;
+        }
         let age = (recent.len() - 1 - k) as f32 / recent.len().max(1) as f32;
         let x = c.x + (h.along * px).max(-rect.width() / 2.0 + 4.0).min((rect.width() / 2.0 - 4.0).max(0.0));
-        painter.circle_filled(pos2(x, c.y), 4.0, with_alpha(theme::judgement_colour(h.judgement), 1.0 - age * 0.75));
+        let size = if h.judgement == Judgement::Miss { 4.0 } else { ch.size(h.judgement.label()) };
+        painter.circle_filled(pos2(x, c.y), size, with_alpha(jcol(ch, h.judgement), 1.0 - age * 0.75));
     }
-    if !recent.is_empty() {
+    if !recent.is_empty() && ch.shown("mean") {
         let m = recent.iter().map(|h| h.along).sum::<f32>() / recent.len() as f32;
         let x = c.x + m * px;
-        painter.add(egui::Shape::convex_polygon(vec![pos2(x, c.y - 9.0), pos2(x - 5.0, c.y - 16.0), pos2(x + 5.0, c.y - 16.0)], theme::PINK, Stroke::NONE));
+        let s = ch.size("mean");
+        painter.add(egui::Shape::convex_polygon(vec![pos2(x, c.y - 9.0), pos2(x - s, c.y - 9.0 - s * 1.4), pos2(x + s, c.y - 9.0 - s * 1.4)], ch.colour("mean"), Stroke::NONE));
     }
     ui.add_space(6.0);
     // Arrival lead bars.
@@ -493,13 +563,14 @@ fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 70.0), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, p.background5);
-    if !leads.is_empty() {
+    if !leads.is_empty() && ch.shown("lead bars") {
         let max = leads.iter().map(|l| l.0).fold(50.0, f64::max).min(400.0);
         let bw = rect.width() / leads.len() as f32;
+        let gap = bw * (1.0 - ch.size("lead bars")) / 2.0 + 1.0;
         for (k, (l, j)) in leads.iter().enumerate() {
             let h = ((l / max).min(1.0) as f32) * (rect.height() - 6.0);
-            let r = Rect::from_min_max(pos2(rect.left() + k as f32 * bw + 1.0, rect.bottom() - 3.0 - h), pos2(rect.left() + (k + 1) as f32 * bw - 1.0, rect.bottom() - 3.0));
-            painter.rect_filled(r, 2.0, with_alpha(theme::judgement_colour(*j), 0.8));
+            let r = Rect::from_min_max(pos2(rect.left() + k as f32 * bw + gap, rect.bottom() - 3.0 - h), pos2(rect.left() + (k + 1) as f32 * bw - gap, rect.bottom() - 3.0));
+            painter.rect_filled(r, 2.0, with_alpha(jcol(ch, *j), 0.8));
         }
         painter.text(rect.right_top() + vec2(-4.0, 3.0), Align2::RIGHT_TOP, format!("max {max:.0}ms"), theme::regular(10.0), p.light3);
     }
@@ -512,7 +583,7 @@ fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     }
 }
 
-fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx) {
+fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx, ch: &Chart) {
     let p = ctx.palette;
     // Consecutive hits on consecutive objects: actual interval vs. expected.
     let hits = ctx.past_hits();
@@ -539,11 +610,15 @@ fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx) {
         for (k, (e, a, _)) in recent.iter().enumerate() {
             let dev = a - e;
             let h = ((dev / max).clamp(-1.0, 1.0) as f32) * (rect.height() / 2.0 - 12.0);
-            let x0 = rect.left() + k as f32 * bw + 1.5;
-            let x1 = x0 + bw - 3.0;
+            let series = if dev.abs() < 5.0 { "on time" } else if dev > 0.0 { "late" } else { "early" };
+            if !ch.shown(series) {
+                continue;
+            }
+            let gap = (bw - 3.0) * (1.0 - ch.size(series)) / 2.0 + 1.5;
+            let x0 = rect.left() + k as f32 * bw + gap;
+            let x1 = rect.left() + (k + 1) as f32 * bw - gap;
             let r = if h > 0.0 { Rect::from_min_max(pos2(x0, mid - h), pos2(x1, mid)) } else { Rect::from_min_max(pos2(x0, mid), pos2(x1, mid - h)) };
-            let col = if dev.abs() < 5.0 { theme::BLUE } else if dev > 0.0 { theme::YELLOW } else { theme::PINK };
-            painter.rect_filled(r, 2.0, col);
+            painter.rect_filled(r, 2.0, ch.colour(series));
         }
         painter.text(rect.right_top() + vec2(-4.0, 2.0), Align2::RIGHT_TOP, format!("±{max:.0}ms"), theme::regular(10.0), p.light3);
     }
@@ -559,7 +634,7 @@ fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx) {
     }
 }
 
-fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
+fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx, ch: &Chart) {
     let p = ctx.palette;
     // Most recent slider/spinner that has started.
     let idx = ctx.map.objects.iter().enumerate().rev().find(|(_, o)| o.kind != ObjectKind::Circle && o.start_time <= ctx.time + 200.0).map(|(i, _)| i);
@@ -581,11 +656,16 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
         let maxd = r * 4.0;
         let y_of = |d: f32| rect.bottom() - 4.0 - (d / maxd).min(1.0) * (rect.height() - 10.0);
         // Tracking intervals.
-        for &(a, b) in &sl.tracking {
-            painter.rect_filled(Rect::from_min_max(pos2(x_of(a), rect.top()), pos2(x_of(b), rect.bottom())), 0.0, with_alpha(theme::GREEN, 0.12));
+        if ch.shown("tracking") {
+            for &(a, b) in &sl.tracking {
+                painter.rect_filled(Rect::from_min_max(pos2(x_of(a), rect.top()), pos2(x_of(b), rect.bottom())), 0.0, ch.colour("tracking"));
+            }
         }
-        painter.line_segment([pos2(rect.left(), y_of(r * 2.4)), pos2(rect.right(), y_of(r * 2.4))], Stroke::new(1.0, with_alpha(theme::YELLOW, 0.6)));
-        painter.text(pos2(rect.left() + 4.0, y_of(r * 2.4) - 2.0), Align2::LEFT_BOTTOM, "follow circle", theme::regular(10.0), with_alpha(theme::YELLOW, 0.8));
+        if ch.shown("follow circle") {
+            let col = ch.colour("follow circle");
+            painter.line_segment([pos2(rect.left(), y_of(r * 2.4)), pos2(rect.right(), y_of(r * 2.4))], Stroke::new(ch.size("follow circle"), col));
+            painter.text(pos2(rect.left() + 4.0, y_of(r * 2.4) - 2.0), Align2::LEFT_BOTTOM, "follow circle", theme::regular(10.0), col);
+        }
         painter.line_segment([pos2(rect.left(), y_of(r)), pos2(rect.right(), y_of(r))], Stroke::new(1.0, with_alpha(p.light2, 0.5)));
         let mut pts = Vec::new();
         let mut t = o.start_time;
@@ -594,12 +674,14 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
             pts.push(pos2(x_of(t), y_of(cur.distance(o.position_at(t)))));
             t += 8.0;
         }
-        if pts.len() > 1 {
-            painter.line(pts, Stroke::new(1.8, theme::BLUE));
+        if pts.len() > 1 && ch.shown("distance") {
+            painter.line(pts, Stroke::new(ch.size("distance"), ch.colour("distance")));
         }
         for n in &sl.nested {
-            let col = if n.hit { theme::GREEN_LIGHT } else { theme::RED };
-            painter.circle_filled(pos2(x_of(n.time), y_of(n.cursor_distance)), 4.0, col);
+            let series = if n.hit { "part hit" } else { "part missed" };
+            if ch.shown(series) {
+                painter.circle_filled(pos2(x_of(n.time), y_of(n.cursor_distance)), ch.size(series), ch.colour(series));
+            }
         }
         let nx = x_of(ctx.time);
         if nx >= rect.left() && nx <= rect.right() {
@@ -625,8 +707,8 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
         let x_of = |t: f64| rect.left() + ((t - t0) / (t1 - t0)) as f32 * rect.width();
         let y_of = |v: f64| rect.bottom() - 4.0 - (v / max) as f32 * (rect.height() - 10.0);
         let pts: Vec<Pos2> = sp.rpm.iter().map(|&(t, v)| pos2(x_of(t), y_of(v * rate))).collect();
-        if pts.len() > 1 {
-            painter.line(pts, Stroke::new(2.0, theme::PINK));
+        if pts.len() > 1 && ch.shown("spinner RPM") {
+            painter.line(pts, Stroke::new(ch.size("spinner RPM"), ch.colour("spinner RPM")));
         }
         painter.line_segment([pos2(rect.left(), y_of(477.0)), pos2(rect.right(), y_of(477.0))], Stroke::new(1.0, with_alpha(p.light2, 0.5)));
         painter.text(pos2(rect.left() + 4.0, y_of(477.0) - 2.0), Align2::LEFT_BOTTOM, "477 RPM cap", theme::regular(10.0), p.light3);

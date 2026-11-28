@@ -4,7 +4,8 @@ use super::app::{App, Tab};
 use super::theme::{self, with_alpha};
 use crate::history::HistoryEntry;
 use egui::RichText;
-use egui_plot::{Line, Plot, PlotPoints, Points};
+use super::chart_style::{self, ChartDef};
+use egui_plot::{Line, PlotPoints, Points};
 
 /// How many attempts "Compare" opens at most.
 const MAX_COMPARE: usize = 8;
@@ -82,7 +83,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .filter(|e| st.mods.as_ref().is_none_or(|m| *m == e.mods))
                 .filter(|e| search.is_empty() || e.title().to_lowercase().contains(&search) || e.player.to_lowercase().contains(&search))
                 .collect();
-            rows.sort_by(|a, b| b.played_at.cmp(&a.played_at));
+            rows.sort_by_key(|e| std::cmp::Reverse(e.played_at));
 
             if let Some(md5) = st.map.clone() {
                 ui.add_space(8.0);
@@ -113,21 +114,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if analysed.len() >= 2 {
                 ui.add_space(10.0);
                 let x = |e: &HistoryEntry| e.played_at as f64 / 86_400.0;
-                type Metric = (&'static str, fn(&HistoryEntry) -> f64, egui::Color32);
+                type Metric = (&'static str, &'static str, fn(&HistoryEntry) -> f64, egui::Color32);
                 let metrics: [Metric; 5] = [
-                    ("UR", |e| e.stats.as_ref().map_or(0.0, |s| s.ur), theme::BLUE),
-                    ("Mean error (ms)", |e| e.stats.as_ref().map_or(0.0, |s| s.mean_error), theme::YELLOW),
-                    ("Aim error (px)", |e| e.stats.as_ref().map_or(0.0, |s| s.aim_error), theme::PINK),
-                    ("Accuracy (%)", |e| e.accuracy * 100.0, theme::GREEN_LIGHT),
-                    ("Misses", |e| e.misses as f64, theme::RED),
+                    ("history.ur", "UR", |e| e.stats.as_ref().map_or(0.0, |s| s.ur), theme::BLUE),
+                    ("history.mean", "Mean error (ms)", |e| e.stats.as_ref().map_or(0.0, |s| s.mean_error), theme::YELLOW),
+                    ("history.aim", "Aim error (px)", |e| e.stats.as_ref().map_or(0.0, |s| s.aim_error), theme::PINK),
+                    ("history.accuracy", "Accuracy (%)", |e| e.accuracy * 100.0, theme::GREEN_LIGHT),
+                    ("history.misses", "Misses", |e| e.misses as f64, theme::RED),
                 ];
                 ui.columns(5, |cols| {
-                    for (col, (name, f, colour)) in cols.iter_mut().zip(metrics) {
+                    for (col, (id, name, f, colour)) in cols.iter_mut().zip(metrics) {
                         theme::card(&p).show(col, |ui| {
-                            theme::section_title(ui, &p, name);
+                            let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new(id, name, 150.0).points("plays", colour, 3.0).line("trend", with_alpha(colour, 0.5), 1.2));
                             let pts: Vec<[f64; 2]> = analysed.iter().map(|e| [x(e), f(e)]).collect();
-                            Plot::new(("history", name))
-                                .height(150.0)
+                            ch.plot(("history", name))
                                 .allow_scroll(false)
                                 .allow_drag(false)
                                 .allow_zoom(false)
@@ -139,10 +139,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .show(ui, |pu| {
                                     // One line per segment: plays hours apart make near-vertical turns, which
                                     // egui's stroke joins would draw as long spikes.
-                                    for w in pts.windows(2) {
-                                        pu.line(Line::new(name, PlotPoints::new(w.to_vec())).color(with_alpha(colour, 0.5)).width(1.2));
+                                    if ch.shown("trend") {
+                                        for w in pts.windows(2) {
+                                            pu.line(Line::new(name, PlotPoints::new(w.to_vec())).color(ch.colour("trend")).width(ch.size("trend")));
+                                        }
                                     }
-                                    pu.points(Points::new(name, PlotPoints::new(pts)).color(colour).radius(3.0));
+                                    if ch.shown("plays") {
+                                        pu.points(Points::new(name, PlotPoints::new(pts)).color(ch.colour("plays")).radius(ch.size("plays")));
+                                    }
                                 });
                         });
                     }

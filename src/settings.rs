@@ -75,6 +75,27 @@ impl PanelKind {
     }
 }
 
+/// Overrides for one chart; `None` / `false` keep the built-in default.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChartStyle {
+    pub height: Option<f32>,
+    pub hide_legend: bool,
+    pub hide_grid: bool,
+    pub series: std::collections::BTreeMap<String, SeriesStyle>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeriesStyle {
+    /// sRGBA.
+    pub colour: Option<[u8; 4]>,
+    /// Point radius, line width or bar width, depending on the series.
+    pub size: Option<f32>,
+    /// `None` = the chart's default.
+    pub visible: Option<bool>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -134,6 +155,9 @@ pub struct Settings {
     /// Replay folders imported into the history automatically (opt-in).
     pub replay_folders: Vec<String>,
     pub watch_replays: bool,
+
+    /// Per-chart appearance overrides (chart id → style), edited with each chart's ⚙ button.
+    pub chart_styles: std::collections::BTreeMap<String, ChartStyle>,
 }
 
 impl Default for Settings {
@@ -191,6 +215,7 @@ impl Default for Settings {
             fetch_images: true,
             replay_folders: Vec::new(),
             watch_replays: false,
+            chart_styles: Default::default(),
         }
     }
 }

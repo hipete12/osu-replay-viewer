@@ -1,6 +1,7 @@
 //! "overview" tab: whole-replay summary, charts and tables.
 
 use super::app::{App, SessionStatus, Tab};
+use super::chart_style::{self, ChartDef};
 use super::panels::snap_label;
 use super::theme::{self, Palette, with_alpha};
 use crate::analysis::Analysis;
@@ -9,7 +10,7 @@ use crate::analysis::judge::{Judgement, MissReason};
 use crate::analysis::stats::{BucketStats, MistakeKind, TimingStats, rolling_timing};
 use crate::osu::beatmap::ObjectKind;
 use egui::{Color32, RichText, vec2};
-use egui_plot::{Bar, BarChart, HLine, Legend, Line, Plot, PlotPoints, Points, VLine};
+use egui_plot::{Bar, BarChart, HLine, Line, PlotPoints, Points, VLine};
 
 #[derive(Default)]
 pub struct OverviewState {
@@ -50,21 +51,40 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Timing charts ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Hit errors over time");
                     let rolling = rolling_timing(&a.hits, app.settings.rolling_window);
-                    let resp = Plot::new("errors-time").height(240.0).allow_scroll(false).legend(Legend::default()).link_axis(egui::Id::unique("timeline-x"), [true, false]).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
-                        for (w, c) in [(d.window_50, theme::YELLOW), (d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
-                            pu.hline(HLine::new("", w).color(with_alpha(c, 0.35)));
-                            pu.hline(HLine::new("", -w).color(with_alpha(c, 0.35)));
+                    let def = ChartDef::new("overview.errors-time", "Hit errors over time", 240.0)
+                        .legend()
+                        .points("300", theme::BLUE, 2.0)
+                        .points("100", theme::GREEN_LIGHT, 2.0)
+                        .points("50", theme::YELLOW, 2.0)
+                        .line("rolling mean", theme::PINK, 2.0)
+                        .marker("miss", with_alpha(theme::RED, 0.45), 1.0)
+                        .marker("hit windows", Color32::WHITE, 1.0)
+                        .no_colour();
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
+                    let resp = ch.plot("errors-time").allow_scroll(false).link_axis(egui::Id::unique("timeline-x"), [true, false]).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        if ch.shown("hit windows") {
+                            let alpha = 0.35;
+                            for (w, c) in [(d.window_50, ch.colour("50")), (d.window_100, ch.colour("100")), (d.window_300, ch.colour("300"))] {
+                                pu.hline(HLine::new("", w).color(with_alpha(c, alpha)).width(ch.size("hit windows")));
+                                pu.hline(HLine::new("", -w).color(with_alpha(c, alpha)).width(ch.size("hit windows")));
+                            }
                         }
                         for j in [Judgement::Great, Judgement::Ok, Judgement::Meh] {
+                            if !ch.shown(j.label()) {
+                                continue;
+                            }
                             let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.judgement == j).map(|h| [h.time, h.error]).collect();
-                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(theme::judgement_colour(j)).radius(2.0));
+                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(ch.colour(j.label())).radius(ch.size(j.label())));
                         }
-                        let mean: Vec<[f64; 2]> = rolling.iter().map(|r| [r.0, r.1]).collect();
-                        pu.line(Line::new("rolling mean", PlotPoints::new(mean)).color(theme::PINK).width(2.0));
-                        for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
-                            pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(with_alpha(theme::RED, 0.45)));
+                        if ch.shown("rolling mean") {
+                            let mean: Vec<[f64; 2]> = rolling.iter().map(|r| [r.0, r.1]).collect();
+                            pu.line(Line::new("rolling mean", PlotPoints::new(mean)).color(ch.colour("rolling mean")).width(ch.size("rolling mean")));
+                        }
+                        if ch.shown("miss") {
+                            for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
+                                pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(ch.colour("miss")).width(ch.size("miss")));
+                            }
                         }
                         pu.pointer_coordinate()
                     });
@@ -74,7 +94,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
-                    theme::section_title(ui, &p, "Hit error distribution");
+                    let def = ChartDef::new("overview.errors-hist", "Hit error distribution", 240.0)
+                        .bars("300", theme::BLUE, 0.9)
+                        .bars("100", theme::GREEN_LIGHT, 0.9)
+                        .bars("50", theme::YELLOW, 0.9)
+                        .marker("mean", theme::PINK, 2.0)
+                        .marker("zero", Color32::WHITE, 1.0)
+                        .line("normal fit", with_alpha(Color32::WHITE, 0.5), 1.0);
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
                     ui.label(theme::subtle(&p, format!("UR {:.1}{} · mean {:+.1}ms · median {:+.1}ms · {} early / {} late", a.timing.ur, if (rate - 1.0).abs() > 1e-6 { format!(" (cv. {:.1})", a.converted_ur) } else { String::new() }, a.timing.mean, a.timing.median, a.timing.early, a.timing.late)));
                     let bin = 2.0;
                     let lo = -d.window_50;
@@ -89,18 +116,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let bars: Vec<Bar> = counts
                         .iter()
                         .enumerate()
-                        .map(|(i, &c)| {
+                        .filter_map(|(i, &c)| {
                             let x = lo + (i as f64 + 0.5) * bin;
-                            let col = if x.abs() <= d.window_300 { theme::BLUE } else if x.abs() <= d.window_100 { theme::GREEN_LIGHT } else { theme::YELLOW };
-                            Bar::new(x, c as f64).width(bin * 0.9).fill(col)
+                            let band = if x.abs() <= d.window_300 { "300" } else if x.abs() <= d.window_100 { "100" } else { "50" };
+                            ch.shown(band).then(|| Bar::new(x, c as f64).width(bin * ch.size(band) as f64).fill(ch.colour(band)))
                         })
                         .collect();
-                    Plot::new("errors-hist").height(240.0).allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| {
+                    ch.plot("errors-hist").allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| {
                         pu.bar_chart(BarChart::new("hits", bars));
-                        pu.vline(VLine::new("0", 0.0).color(Color32::WHITE));
-                        pu.vline(VLine::new("mean", a.timing.mean).color(theme::PINK).width(2.0));
+                        if ch.shown("zero") {
+                            pu.vline(VLine::new("0", 0.0).color(ch.colour("zero")).width(ch.size("zero")));
+                        }
+                        if ch.shown("mean") {
+                            pu.vline(VLine::new("mean", a.timing.mean).color(ch.colour("mean")).width(ch.size("mean")));
+                        }
                         // Normal curve with the same mean/sd for reference.
-                        if a.timing.stddev > 0.0 {
+                        if a.timing.stddev > 0.0 && ch.shown("normal fit") {
                             let n = a.hits.len() as f64;
                             let sd = a.timing.stddev;
                             let curve: Vec<[f64; 2]> = (0..=200)
@@ -110,7 +141,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     [x, y]
                                 })
                                 .collect();
-                            pu.line(Line::new("normal fit", PlotPoints::new(curve)).color(with_alpha(Color32::WHITE, 0.5)));
+                            pu.line(Line::new("normal fit", PlotPoints::new(curve)).color(ch.colour("normal fit")).width(ch.size("normal fit")));
                         }
                     });
                 });
@@ -119,24 +150,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Strain (aligned with the hit errors above) / pp ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Strain");
                     let st = &a.difficulty.strains;
+                    let mut def = ChartDef::new("overview.strain", "Strain", 160.0).legend().line("aim", theme::PINK, 1.5).line("speed", theme::BLUE, 1.5).line("reading", theme::PURPLE, 1.5).off();
+                    if !st.flashlight.is_empty() {
+                        def = def.line("flashlight", theme::YELLOW, 1.5);
+                    }
+                    let def = def.marker("miss", with_alpha(theme::RED, 0.45), 1.0);
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
                     let series = |v: &[f64]| -> Vec<[f64; 2]> { st.times.iter().zip(v).map(|(&t, &y)| [t, y]).collect() };
-                    let resp = Plot::new("strain")
-                        .height(160.0)
+                    let resp = ch
+                        .plot("strain")
                         .allow_scroll(false)
                         .include_y(0.0)
-                        .legend(Legend::default())
                         .link_axis(egui::Id::unique("timeline-x"), [true, false])
                         .x_axis_formatter(|m, _| fmt_time(m.value))
                         .show(ui, |pu| {
-                            pu.line(Line::new("aim", PlotPoints::new(series(&st.aim))).color(theme::PINK).width(1.5));
-                            pu.line(Line::new("speed", PlotPoints::new(series(&st.speed))).color(theme::BLUE).width(1.5));
-                            if !st.flashlight.is_empty() {
-                                pu.line(Line::new("flashlight", PlotPoints::new(series(&st.flashlight))).color(theme::YELLOW).width(1.5));
+                            // Reading is off by default (much smaller scale); the toolbox can turn it on.
+                            for (name, values) in [("aim", &st.aim), ("speed", &st.speed), ("reading", &st.reading), ("flashlight", &st.flashlight)] {
+                                if values.is_empty() || !ch.shown(name) {
+                                    continue;
+                                }
+                                pu.line(Line::new(name, PlotPoints::new(series(values))).color(ch.colour(name)).width(ch.size(name)));
                             }
-                            for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
-                                pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(with_alpha(theme::RED, 0.45)));
+                            if ch.shown("miss") {
+                                for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
+                                    pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(ch.colour("miss")).width(ch.size("miss")));
+                                }
                             }
                             pu.pointer_coordinate()
                         });
@@ -152,13 +191,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Accuracy / combo / HP ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Accuracy & combo");
-                    let resp = Plot::new("acc-combo").height(200.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
-                        let acc: Vec<[f64; 2]> = a.accuracy_timeline.iter().map(|&(t, v)| [t, v * 100.0]).collect();
-                        pu.line(Line::new("accuracy %", PlotPoints::new(acc)).color(theme::BLUE).width(2.0));
-                        let max_combo = map.max_combo.max(1) as f64;
-                        let combo: Vec<[f64; 2]> = a.combo_timeline.iter().map(|&(t, c)| [t, 100.0 * c as f64 / max_combo]).collect();
-                        pu.line(Line::new("combo (% of max)", PlotPoints::new(combo)).color(theme::PINK).width(1.5));
+                    let def = ChartDef::new("overview.acc-combo", "Accuracy & combo", 200.0).legend().line("accuracy %", theme::BLUE, 2.0).line("combo (% of max)", theme::PINK, 1.5);
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
+                    let resp = ch.plot("acc-combo").allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        if ch.shown("accuracy %") {
+                            let acc: Vec<[f64; 2]> = a.accuracy_timeline.iter().map(|&(t, v)| [t, v * 100.0]).collect();
+                            pu.line(Line::new("accuracy %", PlotPoints::new(acc)).color(ch.colour("accuracy %")).width(ch.size("accuracy %")));
+                        }
+                        if ch.shown("combo (% of max)") {
+                            let max_combo = map.max_combo.max(1) as f64;
+                            let combo: Vec<[f64; 2]> = a.combo_timeline.iter().map(|&(t, c)| [t, 100.0 * c as f64 / max_combo]).collect();
+                            pu.line(Line::new("combo (% of max)", PlotPoints::new(combo)).color(ch.colour("combo (% of max)")).width(ch.size("combo (% of max)")));
+                        }
                         pu.pointer_coordinate()
                     });
                     if resp.response.clicked()
@@ -167,13 +211,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
-                    theme::section_title(ui, &p, "Health");
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("overview.hp", "Health", 200.0).line("HP %", theme::GREEN_LIGHT, 2.0));
                     if replay.life_bar.is_empty() {
                         ui.label(theme::subtle(&p, "No life bar data"));
                     } else {
-                        Plot::new("hp").height(200.0).allow_scroll(false).include_y(0.0).include_y(100.0).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
-                            let hp: Vec<[f64; 2]> = replay.life_bar.iter().map(|l| [l.time, l.hp as f64 * 100.0]).collect();
-                            pu.line(Line::new("HP %", PlotPoints::new(hp)).color(theme::GREEN_LIGHT).width(2.0).fill(0.0).fill_alpha(0.15));
+                        ch.plot("hp").allow_scroll(false).include_y(0.0).include_y(100.0).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                            if ch.shown("HP %") {
+                                let hp: Vec<[f64; 2]> = replay.life_bar.iter().map(|l| [l.time, l.hp as f64 * 100.0]).collect();
+                                pu.line(Line::new("HP %", PlotPoints::new(hp)).color(ch.colour("HP %")).width(ch.size("HP %")).fill(0.0).fill_alpha(0.15));
+                            }
                         });
                     }
                 });
@@ -182,32 +228,56 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Aim ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Where your hits land");
+                    let def = ChartDef::new("overview.aim-scatter", "Where your hits land", 280.0)
+                        .points("300", with_alpha(theme::BLUE, 0.7), 1.8)
+                        .points("100", with_alpha(theme::GREEN_LIGHT, 0.7), 1.8)
+                        .points("50", with_alpha(theme::YELLOW, 0.7), 1.8)
+                        .points("mean", theme::PINK, 5.0)
+                        .line("circle", p.light2, 1.0);
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
                     ui.label(theme::subtle(&p, format!("mean ({:+.1}, {:+.1}) px · avg {:.1} px", a.mean_offset.x, a.mean_offset.y, a.mean_aim_error)));
                     let r = d.radius as f64;
-                    Plot::new("aim-scatter").height(280.0).data_aspect(1.0).allow_scroll(false).include_x(-r * 1.3).include_x(r * 1.3).include_y(-r * 1.3).include_y(r * 1.3).show(ui, |pu| {
+                    ch.plot("aim-scatter").data_aspect(1.0).allow_scroll(false).include_x(-r * 1.3).include_x(r * 1.3).include_y(-r * 1.3).include_y(r * 1.3).show(ui, |pu| {
                         let circle: Vec<[f64; 2]> = (0..=72).map(|i| {
                             let t = i as f64 / 72.0 * std::f64::consts::TAU;
                             [t.cos() * r, t.sin() * r]
                         }).collect();
-                        pu.line(Line::new("circle", PlotPoints::new(circle)).color(p.light2));
+                        if ch.shown("circle") {
+                            pu.line(Line::new("circle", PlotPoints::new(circle)).color(ch.colour("circle")).width(ch.size("circle")));
+                        }
                         for j in [Judgement::Great, Judgement::Ok, Judgement::Meh] {
+                            if !ch.shown(j.label()) {
+                                continue;
+                            }
                             // Plot y is up, osu! y is down: flip so it matches the screen.
                             let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.judgement == j).map(|h| [h.offset.x as f64, -h.offset.y as f64]).collect();
-                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(with_alpha(theme::judgement_colour(j), 0.7)).radius(1.8));
+                            pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(ch.colour(j.label())).radius(ch.size(j.label())));
                         }
-                        pu.points(Points::new("mean", PlotPoints::new(vec![[a.mean_offset.x as f64, -a.mean_offset.y as f64]])).color(theme::PINK).radius(5.0));
+                        if ch.shown("mean") {
+                            pu.points(Points::new("mean", PlotPoints::new(vec![[a.mean_offset.x as f64, -a.mean_offset.y as f64]])).color(ch.colour("mean")).radius(ch.size("mean")));
+                        }
                     });
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
-                    theme::section_title(ui, &p, "Overshoot vs jump distance");
+                    let def = ChartDef::new("overview.overshoot", "Overshoot vs jump distance", 280.0)
+                        .points("hits", with_alpha(theme::BLUE, 0.6), 2.0)
+                        .marker("centre", Color32::WHITE, 1.0)
+                        .marker("radius", with_alpha(theme::YELLOW, 0.5), 1.0);
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
                     ui.label(theme::subtle(&p, format!("{:+.1} px along · {:+.1} px across", a.mean_along, a.mean_perp)));
-                    Plot::new("overshoot").height(280.0).allow_scroll(false).show(ui, |pu| {
-                        let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.along != 0.0).map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
-                        pu.points(Points::new("hits", PlotPoints::new(pts)).color(with_alpha(theme::BLUE, 0.6)).radius(2.0));
-                        pu.hline(HLine::new("centre", 0.0).color(Color32::WHITE));
-                        pu.hline(HLine::new("radius", d.radius as f64).color(with_alpha(theme::YELLOW, 0.5)));
-                        pu.hline(HLine::new("radius", -(d.radius as f64)).color(with_alpha(theme::YELLOW, 0.5)));
+                    ch.plot("overshoot").allow_scroll(false).show(ui, |pu| {
+                        if ch.shown("hits") {
+                            let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.along != 0.0).map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
+                            pu.points(Points::new("hits", PlotPoints::new(pts)).color(ch.colour("hits")).radius(ch.size("hits")));
+                        }
+                        if ch.shown("centre") {
+                            pu.hline(HLine::new("centre", 0.0).color(ch.colour("centre")).width(ch.size("centre")));
+                        }
+                        if ch.shown("radius") {
+                            for y in [d.radius as f64, -(d.radius as f64)] {
+                                pu.hline(HLine::new("radius", y).color(ch.colour("radius")).width(ch.size("radius")));
+                            }
+                        }
                     });
                 });
             });
@@ -215,20 +285,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // ---------- Motion / tapping ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
-                    theme::section_title(ui, &p, "Cursor speed");
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("overview.speed", "Cursor speed", 180.0).line("px/s", theme::BLUE, 1.0));
                     ui.label(theme::subtle(&p, format!("Avg {:.0} px/s · peak {:.0} px/s · travelled {:.0}px ({:.1} screens)", a.cursor.mean_speed * 1000.0, a.cursor.max_speed * 1000.0, a.cursor.total_distance, a.cursor.total_distance / 512.0)));
                     let step = (a.cursor.speed.len() / 3000).max(1);
-                    Plot::new("speed").height(180.0).allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
-                        let pts: Vec<[f64; 2]> = a.cursor.speed.iter().step_by(step).map(|&(t, v)| [t, v * 1000.0]).collect();
-                        pu.line(Line::new("px/s", PlotPoints::new(pts)).color(theme::BLUE));
+                    ch.plot("speed").allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        if ch.shown("px/s") {
+                            let pts: Vec<[f64; 2]> = a.cursor.speed.iter().step_by(step).map(|&(t, v)| [t, v * 1000.0]).collect();
+                            pu.line(Line::new("px/s", PlotPoints::new(pts)).color(ch.colour("px/s")).width(ch.size("px/s")));
+                        }
                     });
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
-                    theme::section_title(ui, &p, "Taps per second");
+                    let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, ChartDef::new("overview.kps", "Taps per second", 180.0).line("taps/s", theme::PINK, 1.0));
                     ui.label(theme::subtle(&p, format!("peak {:.0} taps/s (≈ {:.0} BPM)", a.keys.max_kps, a.keys.max_kps * 15.0)));
-                    Plot::new("kps").height(180.0).allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
-                        let pts: Vec<[f64; 2]> = a.keys.kps.iter().map(|&(t, v)| [t, v]).collect();
-                        pu.line(Line::new("taps/s", PlotPoints::new(pts)).color(theme::PINK).fill(0.0).fill_alpha(0.2));
+                    ch.plot("kps").allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                        if ch.shown("taps/s") {
+                            let pts: Vec<[f64; 2]> = a.keys.kps.iter().map(|&(t, v)| [t, v]).collect();
+                            pu.line(Line::new("taps/s", PlotPoints::new(pts)).color(ch.colour("taps/s")).width(ch.size("taps/s")).fill(0.0).fill_alpha(0.2));
+                        }
                     });
                 });
             });
@@ -281,7 +355,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.add_space(10.0);
             ui.columns(2, |cols| {
-                theme::card(&p).show(&mut cols[0], |ui| keys_card(ui, &p, &a));
+                theme::card(&p).show(&mut cols[0], |ui| keys_card(ui, &p, &a, &mut app.settings.chart_styles));
                 theme::card(&p).show(&mut cols[1], |ui| sim_card(ui, &p, &a, &replay, &map));
             });
             ui.add_space(10.0);
@@ -481,7 +555,7 @@ fn bucket_table(ui: &mut egui::Ui, p: &Palette, title: &str, id: &str, buckets: 
     });
 }
 
-fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
+fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, styles: &mut std::collections::BTreeMap<String, crate::settings::ChartStyle>) {
     theme::section_title(ui, p, "Keys");
     let k = &a.keys;
     let total: usize = k.presses.iter().sum::<usize>().max(1);
@@ -518,9 +592,13 @@ fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
         for h in &holds {
             bins[((h / 10.0) as usize).min(39)] += 1;
         }
-        let bars: Vec<Bar> = bins.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * 10.0 + 5.0, c as f64).width(9.0).fill(theme::PURPLE)).collect();
-        ui.label(theme::subtle(p, "Hold duration (ms)"));
-        Plot::new("holds").height(110.0).allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| pu.bar_chart(BarChart::new("holds", bars)));
+        let ch = chart_style::title(ui, p, styles, ChartDef::new("overview.holds", "Hold duration (ms)", 110.0).bars("holds", theme::PURPLE, 0.9));
+        let bars: Vec<Bar> = bins.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * 10.0 + 5.0, c as f64).width(10.0 * ch.size("holds") as f64).fill(ch.colour("holds"))).collect();
+        ch.plot("holds").allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| {
+            if ch.shown("holds") {
+                pu.bar_chart(BarChart::new("holds", bars));
+            }
+        });
     }
 }
 

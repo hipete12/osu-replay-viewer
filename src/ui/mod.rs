@@ -1,6 +1,7 @@
 //! egui front-end.
 
 pub mod app;
+pub mod chart_style;
 pub mod compare;
 pub mod history_tab;
 pub mod main_tab;
