@@ -56,3 +56,61 @@ fn real_replays_match_recorded_results() {
     eprintln!("checked {checked} real replays");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Star rating against every cached API lookup / attributes response, and pp against cached website scores
+/// for the replays in `replays/`. Skips whatever isn't cached; makes no requests.
+#[test]
+fn difficulty_and_pp_match_the_website() {
+    use osu_replay_viewer::difficulty;
+    use osu_replay_viewer::osu::mods::{LegacyMods, ModSet};
+    let cache = osu_replay_viewer::settings::cache_dir().join("api");
+    let Ok(rd) = std::fs::read_dir(&cache) else { return };
+    let read = |p: &Path| -> Option<serde_json::Value> { serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).ok()?).ok()?.get("json").cloned() };
+    let mut ids = std::collections::HashMap::new();
+    let (mut checked, mut failures) = (0, Vec::new());
+    let files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    for path in files.iter().filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("beatmap-md5-")) {
+        let Some(j) = read(path) else { continue };
+        let md5 = path.file_stem().unwrap().to_string_lossy().trim_start_matches("beatmap-md5-").to_string();
+        let Ok(beatmap) = Beatmap::load(&downloaded_beatmap_path(&md5)) else { continue };
+        let id = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        ids.insert(md5.clone(), id);
+        let mut cases = vec![(0u32, j.get("difficulty_rating").and_then(|v| v.as_f64()))];
+        for p in &files {
+            let n = p.file_stem().unwrap().to_string_lossy().to_string();
+            if let Some(bits) = n.strip_prefix(&format!("attributes-{id}-")).and_then(|b| b.parse().ok()) {
+                cases.push((bits, read(p).and_then(|a| a.pointer("/attributes/star_rating").and_then(|v| v.as_f64()))));
+            }
+        }
+        for (bits, api) in cases {
+            let Some(api) = api else { continue };
+            let mods = ModSet::from_legacy(LegacyMods(bits));
+            let sr = difficulty::calculate(&PlayableBeatmap::new(&beatmap, &mods), &mods).attributes.star_rating;
+            checked += 1;
+            if (sr - api).abs() > 1e-3 {
+                failures.push(format!("{md5} +{bits}: {sr:.5}★ vs API {api:.5}★"));
+            }
+        }
+    }
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("replays");
+    for path in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "osr")) {
+        let replay = Replay::load(&path).unwrap();
+        let md5 = replay.beatmap_md5.to_lowercase();
+        let (Some(id), Some(user)) = (ids.get(&md5), replay.lazer_user_id) else { continue };
+        let Some(scores) = read(&cache.join(format!("scores-{id}-{user}.json"))) else { continue };
+        let stat = |s: &serde_json::Value, k: &str| s.pointer(&format!("/statistics/{k}")).and_then(|v| v.as_u64()).unwrap_or(0);
+        let Some(website) = scores.get("scores").and_then(|s| s.as_array()).into_iter().flatten().find(|s| {
+            stat(s, "great") == replay.count_300 as u64 && stat(s, "ok") == replay.count_100 as u64 && stat(s, "meh") == replay.count_50 as u64 && stat(s, "miss") == replay.count_miss as u64
+        }).and_then(|s| s.get("pp")).and_then(|v| v.as_f64()) else { continue };
+        let beatmap = Beatmap::load(&downloaded_beatmap_path(&md5)).unwrap();
+        let map = PlayableBeatmap::new(&beatmap, &replay.mods);
+        let a = analyse(&beatmap, &map, &replay);
+        checked += 1;
+        if (a.pp.total - website).abs() > 0.05 {
+            failures.push(format!("{}: {:.2}pp vs website {website:.2}pp", path.file_name().unwrap().to_string_lossy(), a.pp.total));
+        }
+    }
+    eprintln!("checked {checked} star ratings / pp values");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

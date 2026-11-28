@@ -38,6 +38,8 @@ pub enum ApiRequest {
     OsuFile { beatmap_id: i64, md5: String },
     /// Plain image download (beatmap covers, avatars).
     Image { url: String, key: String },
+    /// `GET /beatmaps/{id}/scores/users/{user}/all`: a user's scores (with pp) on one beatmap.
+    UserBeatmapScores { beatmap_id: i64, user_id: i64 },
     /// Discards the cached token and requests a fresh one (one request; never cached).
     TestConnection,
 }
@@ -51,6 +53,7 @@ impl ApiRequest {
             ApiRequest::Attributes { beatmap_id, mods } => format!("attributes-{beatmap_id}-{mods}"),
             ApiRequest::OsuFile { md5, .. } => format!("osu-{md5}"),
             ApiRequest::Image { key, .. } => format!("img-{}", sanitize(key)),
+            ApiRequest::UserBeatmapScores { beatmap_id, user_id } => format!("scores-{beatmap_id}-{user_id}"),
             ApiRequest::TestConnection => "test".into(),
         }
     }
@@ -58,7 +61,7 @@ impl ApiRequest {
     fn ttl(&self) -> u64 {
         match self {
             ApiRequest::BeatmapByChecksum(_) => 30 * DAY,
-            ApiRequest::User { .. } => DAY,
+            ApiRequest::User { .. } | ApiRequest::UserBeatmapScores { .. } => DAY,
             ApiRequest::Attributes { .. } => 30 * DAY,
             ApiRequest::OsuFile { .. } | ApiRequest::Image { .. } => u64::MAX,
             ApiRequest::TestConnection => 0,
@@ -479,6 +482,12 @@ impl Worker {
                 .header("Content-Type", "application/json")
                 .send(serde_json::json!({ "mods": mods, "ruleset": "osu" }).to_string())?,
             ApiRequest::OsuFile { beatmap_id, .. } => self.agent.get(format!("https://osu.ppy.sh/osu/{beatmap_id}")).call()?,
+            ApiRequest::UserBeatmapScores { beatmap_id, user_id } => self
+                .agent
+                .get(format!("{API_BASE}/beatmaps/{beatmap_id}/scores/users/{user_id}/all?ruleset=osu"))
+                .header("Authorization", auth.as_deref().unwrap())
+                .header("x-api-version", "20240529")
+                .call()?,
             ApiRequest::TestConnection => bail!("handled separately"),
             ApiRequest::Image { url, .. } => {
                 if !(url.starts_with("https://assets.ppy.sh/") || url.starts_with("https://a.ppy.sh/") || url.starts_with("https://osu.ppy.sh/")) {

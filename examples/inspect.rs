@@ -34,6 +34,29 @@ fn main() -> anyhow::Result<()> {
     if let (Some("--batch"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
         return batch(Path::new(dir));
     }
+    if args.first().map(String::as_str) == Some("--fetch-attributes") {
+        // `--fetch-attributes <mods> ...`: one modded attribute request per cached beatmap, in order.
+        use osu_replay_viewer::api::{ApiClient, ApiRequest};
+        let mut api = ApiClient::new();
+        let dir = osu_replay_viewer::settings::cache_dir().join("api");
+        let mut ids: Vec<i64> = std::fs::read_dir(&dir)?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("beatmap-md5-"))
+            .filter_map(|e| serde_json::from_slice::<serde_json::Value>(&std::fs::read(e.path()).ok()?).ok()?.pointer("/json/id")?.as_i64())
+            .collect();
+        ids.sort();
+        for (id, bits) in ids.iter().zip(args[1..].iter().filter_map(|m| m.parse::<u32>().ok())) {
+            let r = api_wait(&mut api, ApiRequest::Attributes { beatmap_id: *id, mods: bits });
+            println!("{id} +{bits}: {}", if r.from_cache { "cache" } else { "network" });
+        }
+        return Ok(());
+    }
+    if let (Some("--pp"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
+        return pp(Path::new(dir), args.iter().any(|a| a == "--online"));
+    }
+    if args.first().map(String::as_str) == Some("--stars") {
+        return stars();
+    }
     if let (Some("--api-check"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
         return api_check(Path::new(path));
     }
@@ -211,6 +234,97 @@ fn api_check(path: &Path) -> anyhow::Result<()> {
         step(&mut api, "avatar", ApiRequest::Image { url: url.0, key: format!("avatar-{}", url.1) });
     }
     println!("network requests: {}, cache hits: {}", api.stats.network_requests.load(Ordering::Relaxed), api.stats.cache_hits.load(Ordering::Relaxed));
+    Ok(())
+}
+
+/// pp for every replay in `dir` (and for an FC); with `online`, also the website's pp for the same score
+/// (one cached request per beatmap).
+fn pp(dir: &Path, online: bool) -> anyhow::Result<()> {
+    use osu_replay_viewer::api::{ApiClient, ApiPayload, ApiRequest, OnlineBeatmap};
+    use osu_replay_viewer::difficulty;
+    let library = osu_replay_viewer::library::Library::load();
+    let local = local_beatmaps(dir, &library);
+    let mut api = (online && ApiClient::has_credentials()).then(ApiClient::new);
+    let mut replays: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osr"))).collect();
+    replays.sort();
+    println!("{:<40} {:>7} {:>8} {:>8} {:>8}  {}", "replay", "stars", "pp", "website", "if FC", "aim / speed / acc / reading");
+    for path in &replays {
+        let replay = Replay::load(path)?;
+        let name: String = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(40).collect();
+        let md5 = replay.beatmap_md5.to_lowercase();
+        let Some(map_path) = resolve(&md5, &local, &library, &mut api) else { continue };
+        let beatmap = Beatmap::load(&map_path)?;
+        let map = PlayableBeatmap::new(&beatmap, &replay.mods);
+        let d = difficulty::calculate(&map, &replay.mods);
+        let (play, fc) = difficulty::score_states(&replay, &d.attributes);
+        let p = difficulty::performance::calculate(&d.attributes, &play, &replay.mods, &map.difficulty);
+        let f = difficulty::performance::calculate(&d.attributes, &fc, &replay.mods, &map.difficulty);
+        let mut website = String::from("-");
+        if let (Some(api), Some(user)) = (api.as_mut(), replay.lazer_user_id) {
+            let beatmap_id = match api_wait(api, ApiRequest::BeatmapByChecksum(md5.clone())).payload {
+                ApiPayload::Json(j) => OnlineBeatmap::from_json(&j).map(|b| b.id),
+                _ => None,
+            };
+            if let Some(id) = beatmap_id
+                && let ApiPayload::Json(j) = api_wait(api, ApiRequest::UserBeatmapScores { beatmap_id: id, user_id: user }).payload
+            {
+                let stat = |s: &serde_json::Value, k: &str| s.pointer(&format!("/statistics/{k}")).and_then(|v| v.as_u64()).unwrap_or(0);
+                let found = j.get("scores").and_then(|s| s.as_array()).into_iter().flatten().find(|s| {
+                    stat(s, "great") == replay.count_300 as u64
+                        && stat(s, "ok") == replay.count_100 as u64
+                        && stat(s, "meh") == replay.count_50 as u64
+                        && stat(s, "miss") == replay.count_miss as u64
+                        && s.get("max_combo").and_then(|v| v.as_u64()) == Some(replay.max_combo as u64)
+                });
+                website = match found.and_then(|s| s.get("pp")).and_then(|v| v.as_f64()) {
+                    Some(v) => format!("{v:.2}"),
+                    None if found.is_some() => "no pp".into(),
+                    None => "not found".into(),
+                };
+            }
+        }
+        println!(
+            "{name:<40} {:>7.2} {:>8.2} {website:>8} {:>8.2}  {:.1} / {:.1} / {:.1} / {:.1}",
+            d.attributes.star_rating, p.total, f.total, p.aim, p.speed, p.accuracy, p.reading
+        );
+    }
+    Ok(())
+}
+
+/// Compares the local star rating with the API's for every beatmap in the API cache (no requests).
+fn stars() -> anyhow::Result<()> {
+    let dir = osu_replay_viewer::settings::cache_dir().join("api");
+    let mut rows = Vec::new();
+    for e in std::fs::read_dir(&dir)?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(md5) = name.strip_prefix("beatmap-md5-").and_then(|n| n.strip_suffix(".json")) else { continue };
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(e.path())?)?;
+        let Some(api) = j.pointer("/json/difficulty_rating").and_then(|v| v.as_f64()) else { continue };
+        let Ok(b) = Beatmap::load(&osu_replay_viewer::library::downloaded_beatmap_path(md5)) else { continue };
+        let mods = ModSet::from_legacy(LegacyMods(0));
+        let p = PlayableBeatmap::new(&b, &mods);
+        let t = std::time::Instant::now();
+        let d = osu_replay_viewer::difficulty::calculate(&p, &mods);
+        let a = &d.attributes;
+        rows.push((b.display_title(), api, a.star_rating, a.aim, a.speed, a.reading, t.elapsed().as_millis()));
+        // Modded attributes fetched earlier (`attributes-<id>-<mods>.json`).
+        let id = j.pointer("/json/id").and_then(|v| v.as_i64()).unwrap_or(0);
+        for e in std::fs::read_dir(&dir)?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(bits) = n.strip_prefix(&format!("attributes-{id}-")).and_then(|r| r.strip_suffix(".json")).and_then(|r| r.parse::<u32>().ok()) else { continue };
+            let j: serde_json::Value = serde_json::from_slice(&std::fs::read(e.path())?)?;
+            let Some(api) = j.pointer("/json/attributes/star_rating").and_then(|v| v.as_f64()) else { continue };
+            let mods = ModSet::from_legacy(LegacyMods(bits));
+            let a = osu_replay_viewer::difficulty::calculate(&PlayableBeatmap::new(&b, &mods), &mods).attributes;
+            rows.push((format!("{} +{}", b.display_title(), mods.display()), api, a.star_rating, a.aim, a.speed, a.reading, 0));
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    println!("{:<50} {:>7} {:>7} {:>7}   aim / speed / reading", "beatmap", "api", "local", "diff");
+    for (t, api, sr, aim, speed, reading, ms) in &rows {
+        let t: String = t.chars().take(50).collect();
+        println!("{t:<50} {api:>7.5} {sr:>7.5} {:>+9.6}   {aim:.2} / {speed:.2} / {reading:.2}  ({ms} ms)", sr - api);
+    }
     Ok(())
 }
 
