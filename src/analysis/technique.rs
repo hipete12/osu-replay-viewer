@@ -289,3 +289,82 @@ pub fn rhythm(map: &PlayableBeatmap, contexts: &[super::stats::ObjectContext], h
         })
         .collect()
 }
+
+// ---------------------------------------------------------------- Tapping & cursor smoothness
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spread {
+    pub count: usize,
+    pub mean: f64,
+    pub sd: f64,
+}
+
+impl Spread {
+    pub fn of(v: &[f64]) -> Option<Spread> {
+        if v.len() < 2 {
+            return None;
+        }
+        let n = v.len() as f64;
+        let mean = v.iter().sum::<f64>() / n;
+        let sd = (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+        Some(Spread { count: v.len(), mean, sd })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tapping {
+    /// Hold durations per key (K1, K2, M1, M2) on presses that hit a circle, ms.
+    pub holds: [Option<Spread>; 4],
+    /// Stream tap interval minus the expected interval, ms (negative = rushing).
+    pub stream_intervals: Option<Spread>,
+    /// Mean |second difference| of the cursor position per frame (osu!px) while hitting low-spacing notes,
+    /// and over the whole replay.
+    pub jitter_low_spacing: Option<f64>,
+    pub jitter_all: Option<f64>,
+}
+
+fn jitter(frames: &[ReplayFrame]) -> (f64, usize) {
+    let mut sum = 0.0;
+    let mut n = 0;
+    for w in frames.windows(3) {
+        let (a, b, c) = (&w[0], &w[1], &w[2]);
+        let (dx, dy) = (c.x - 2.0 * b.x + a.x, c.y - 2.0 * b.y + a.y);
+        sum += ((dx * dx + dy * dy) as f64).sqrt();
+        n += 1;
+    }
+    (sum, n)
+}
+
+pub fn tapping(map: &PlayableBeatmap, sim: &Simulation, keys: &super::stats::KeyStats, hits: &[super::stats::HitSample], contexts: &[super::stats::ObjectContext], frames: &[ReplayFrame]) -> Tapping {
+    let radius = map.difficulty.radius;
+    // Circles only: slider holds last as long as the slider.
+    let mut per_key: [Vec<f64>; 4] = Default::default();
+    for c in &sim.clicks {
+        if let super::judge::ClickOutcome::Hit(o) = c.outcome
+            && map.objects[o].kind == ObjectKind::Circle
+            && c.release_time.is_finite()
+        {
+            per_key[c.key.index()].push(c.release_time - c.time);
+        }
+    }
+    let holds = std::array::from_fn(|k| Spread::of(&per_key[k]));
+    // Low-spacing windows: from the previous hit to this hit, when this note is within a radius of the last.
+    let (mut sum, mut n) = (0.0, 0usize);
+    for w in hits.windows(2) {
+        if w[1].object != w[0].object + 1 || contexts[w[1].object].spacing > radius {
+            continue;
+        }
+        let a = frames.partition_point(|f| f.time < w[0].hit_time);
+        let b = frames.partition_point(|f| f.time <= w[1].hit_time);
+        let (s, k) = jitter(&frames[a..b]);
+        sum += s;
+        n += k;
+    }
+    let (all_sum, all_n) = jitter(frames);
+    Tapping {
+        holds,
+        stream_intervals: Spread::of(&keys.stream_rhythm_errors),
+        jitter_low_spacing: (n >= 10).then(|| sum / n as f64),
+        jitter_all: (all_n > 0).then(|| all_sum / all_n as f64),
+    }
+}

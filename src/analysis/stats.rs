@@ -250,6 +250,7 @@ pub struct Analysis {
     pub reaction: super::technique::Reaction,
     /// Hit errors by rhythm change.
     pub rhythm: Vec<super::technique::RhythmRow>,
+    pub tapping: super::technique::Tapping,
 }
 
 pub fn object_contexts(beatmap: &Beatmap, map: &PlayableBeatmap) -> Vec<ObjectContext> {
@@ -643,11 +644,13 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
     let sliders = super::technique::sliders(map, &sim, frames);
     let reaction = super::technique::reaction(map, &sim, frames);
     let rhythm = super::technique::rhythm(map, &contexts, &hits);
+    let tapping = super::technique::tapping(map, &sim, &keys, &hits, &contexts, frames);
 
     Analysis {
         sliders,
         reaction,
         rhythm,
+        tapping,
         difficulty,
         pp,
         pp_fc,

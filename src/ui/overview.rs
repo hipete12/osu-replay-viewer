@@ -369,9 +369,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| rhythm_card(ui, &p, &a));
-                theme::card(&p).show(&mut cols[1], |ui| {
-                    ui.set_min_height(1.0);
-                });
+                theme::card(&p).show(&mut cols[1], |ui| tapping_card(ui, &p, &a));
             });
             ui.add_space(10.0);
             // ---------- Tables ----------
@@ -699,6 +697,43 @@ fn rhythm_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
             ui.label(format!("{} / {}", t.early, t.late));
             ui.end_row();
         }
+    });
+}
+
+fn tapping_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
+    use crate::analysis::judge::Key;
+    let t = &a.tapping;
+    theme::section_title(ui, p, "Tapping & cursor");
+    egui::Grid::new("tapping-grid").striped(true).num_columns(4).spacing([14.0, 4.0]).show(ui, |ui| {
+        for (h, tip) in [("", ""), ("Circles", ""), ("Hold", "Mean ± standard deviation of how long the key was held on circles"), ("Variation", "Standard deviation ÷ mean (lower = more consistent)")] {
+            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3)).on_hover_text(tip);
+        }
+        ui.end_row();
+        for k in Key::ALL {
+            let Some(s) = t.holds[k.index()] else { continue };
+            ui.label(RichText::new(k.label()).color(p.content1));
+            ui.label(s.count.to_string());
+            ui.label(format!("{:.0} ± {:.0} ms", s.mean, s.sd));
+            ui.label(if s.mean > 0.0 { format!("{:.0}%", s.sd / s.mean * 100.0) } else { "–".into() });
+            ui.end_row();
+        }
+    });
+    ui.add_space(6.0);
+    egui::Grid::new("tapping-grid-2").num_columns(2).spacing([16.0, 3.0]).show(ui, |ui| {
+        let row = |ui: &mut egui::Ui, k: &str, v: String, tip: &str| {
+            ui.label(RichText::new(k).color(p.light2)).on_hover_text(tip);
+            ui.label(RichText::new(v).color(p.content1));
+            ui.end_row();
+        };
+        row(
+            ui,
+            "Stream tap intervals",
+            t.stream_intervals.map(|s| format!("±{:.1} ms (mean {:+.1} ms, {} taps)", s.sd, s.mean, s.count)).unwrap_or("–".into()),
+            "Spread of the interval between consecutive stream taps around the map's interval; negative mean = rushing",
+        );
+        let jitter = |v: Option<f64>| v.map(|j| format!("{j:.2} px/frame")).unwrap_or("–".into());
+        row(ui, "Cursor jitter, low spacing", jitter(t.jitter_low_spacing), "Average frame-to-frame wobble of the cursor path (second difference) while hitting notes within a radius of each other");
+        row(ui, "Cursor jitter, whole replay", jitter(t.jitter_all), "The same over the whole replay, for comparison");
     });
 }
 

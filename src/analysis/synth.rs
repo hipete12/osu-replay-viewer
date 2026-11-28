@@ -484,6 +484,13 @@ mod real_map_tests {
                 let sim = simulate(&p, &r.frames, ruleset);
                 let bad: Vec<_> = sim.results.iter().filter(|x| x.judgement != Judgement::Great).map(|x| (x.index, x.judgement, x.miss_reason)).take(5).collect();
                 let dropped = sim.counts.slider_breaks + sim.counts.tail_misses;
+                // A perfect play follows every slider to the end and drops no ticks.
+                let st = crate::analysis::technique::sliders(&p, &sim, &r.frames);
+                let (missed, _) = st.tick_drops(true);
+                let (missed_other, _) = st.tick_drops(false);
+                if missed + missed_other > 0 || st.share_to_end().is_some_and(|v| v < 0.999) {
+                    failures.push(format!("{} ({ruleset:?}): slider metrics {:?} followed, {} ticks dropped", path.file_name().unwrap().to_string_lossy(), st.share_to_end(), missed + missed_other));
+                }
                 if !bad.is_empty() || dropped > 0 || sim.counts.max_combo != p.max_combo {
                     failures.push(format!(
                         "{} ({ruleset:?}): {} non-300, {} slider breaks, {} tails dropped, combo {}/{}, e.g. {:?}",
