@@ -72,6 +72,8 @@ Each replay is **re-simulated from its raw input with the judgement rules it was
 - **Star rating and pp**: lazer's difficulty and performance calculators (version 20260706) ported to Rust. pp for the play and for a full combo, per skill.
 - Stat tiles: accuracy, UR (and converted UR), mean error, misses by cause, slider breaks, notelocks, stray clicks, cursor lead time, replay frame rate.
 - **Charts** (click to jump): hit errors over time with a rolling mean, aim/speed strain on the same time axis, error distribution with a normal fit, accuracy and combo, HP, aim scatter, overshoot versus jump distance, cursor speed, taps per second.
+- **Technique**: slider handling (share followed to the end, time left early, corner cutting on long sliders, tick drops on fast sliders), reaction time to notes appearing, hit errors at rhythm changes (speed-ups, slow-downs, triplets, after sliders and pauses) against steady rhythm, per-key hold consistency, stream tap-interval spread and cursor jitter.
+- The aim scatter and overshoot chart can be filtered to streams, jumps, sharp angles or notes after sliders.
 - **Tables**: per pattern (streams, bursts, jumps, low spacing, sliders, after pauses), per quarter (fatigue), jumps by distance and angle, key usage and hold times, replay versus re-simulation, and a filterable list of every mistake.
 
 ![Overview: header, stat tiles, hit errors, strain and pp](screenshots/overview.png)
@@ -97,7 +99,7 @@ Every replay you open (and, opt-in, every replay in watched folders) is summaris
 Laid out like lazer's settings overlay:
 - UI scale, colour scheme hue, custom font;
 - volumes, hit sounds, music offset, mod-rate playback;
-- cursor size, colour, trail, path and frame markers;
+- cursor size, colour, trail, path, ideal path between notes and frame markers;
 - object and overlay toggles, background dim;
 - which panels are visible and in what order, panel columns, scatter history, rolling windows;
 - beatmap folders;
