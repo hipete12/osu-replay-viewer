@@ -130,7 +130,7 @@ osu-replay-viewer replay.osr ...  # open replays directly
 
 Drag `.osr` replays onto the window. The beatmap is found automatically by MD5 from:
 1. your **osu!stable Songs folders** (Settings → Beatmaps; music and backgrounds come from here);
-2. the **osu!lazer data folder** (beatmaps only; lazer's music can't be matched without its database);
+2. the **osu!lazer data folder** (beatmaps, music and backgrounds; lazer's `client.realm` database is read to match filenames to stored files, never written);
 3. `.osz` / `.osu` files you drop onto the window;
 4. the **osu! website**, when API credentials are set (the `.osu` file only, never music).
 
@@ -189,6 +189,7 @@ Developer helpers:
 - On a test set of 10 real lazer replays (about 11,000 objects), all 10 match the recorded 300/100/50/miss counts and 9 match max combo. 8 also match ticks, slider ends and spinner bonus exactly; the other two are off by 2 slider ends (and 1 tick). Those last few can't be settled from a replay: it stores frame times rounded to 1 ms and cursor movement at 60 Hz, while the game judged at its full frame rate.
 - `cargo run --release --example inspect -- --batch <folder>` prints this comparison for every replay in a folder.
 - Star rating matches lazer's own test values and the API for every map and mod combination tried (NM, HR, DT, HT, EZ, HD, FL, HD+FL, HD+HR+DT; within 0.0001★). pp matches the website for all 8 test scores that have pp (within 0.01). Not ported: the score-based miss estimate lazer uses for scores set on osu!stable, so pp for stable plays with combo breaks can be slightly off.
+- lazer's database is read with a small built-in Realm reader (file formats 20–24, the format lazer has used since 2024). It was tested against databases written by the official Realm library with lazer's schema, up to 30,000 beatmap sets. If a future lazer changes the format, beatmaps still load; only their music and background are missing. `inspect -- --realm <client.realm>` checks a database.
 - Only osu!standard replays are supported. Taiko, catch and mania replays are detected and reported.
 
 ## Roadmap

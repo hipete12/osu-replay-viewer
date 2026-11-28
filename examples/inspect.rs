@@ -1,7 +1,7 @@
 //! Prints the analysis of a replay from the command line.
 //!
 //! Usage: `cargo run --release --example inspect -- <replay.osr> [beatmap.osu]`
-//! Also: `--batch <dir>`, `--header <files>`, `--api-check <replay.osr>`, `--write-demo <dir>`.
+//! Also: `--batch <dir>`, `--header <files>`, `--realm <client.realm>`, `--write-synth <map.osu> <out.osr>`, `--api-check <replay.osr>`, `--write-demo <dir>`.
 //! Without a beatmap, the built-in demo map/replay is analysed instead.
 
 use osu_replay_viewer::analysis::{analyse, fmt_time, synth};
@@ -33,6 +33,31 @@ fn main() -> anyhow::Result<()> {
     }
     if let (Some("--batch"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
         return batch(Path::new(dir));
+    }
+    if let (Some("--write-synth"), Some(map), Some(out)) = (args.first().map(String::as_str), args.get(1), args.get(2)) {
+        // A synthetic (imperfect) player's replay of any beatmap, written as a real .osr.
+        let b = Beatmap::load(Path::new(map))?;
+        let p = PlayableBeatmap::new(&b, &ModSet::from_legacy(LegacyMods(0)));
+        std::fs::write(out, synth::synth_replay(&p, &b.md5, &synth::SynthParams::default()).encode()?)?;
+        println!("wrote {out}");
+        return Ok(());
+    }
+    if let (Some("--realm"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
+        // Reads a lazer database (read-only) and, for test files with a `.truth.json`, checks every lookup.
+        let t = std::time::Instant::now();
+        let realm = osu_replay_viewer::osu::realm::Realm::open(Path::new(path))?;
+        let files = osu_replay_viewer::lazer::LazerFiles::read(&realm)?;
+        println!("file format {}, {} beatmap sets, read in {:.0} ms", realm.file_format, files.set_count(), t.elapsed().as_secs_f64() * 1000.0);
+        if let Ok(truth) = std::fs::read(format!("{path}.truth.json")) {
+            let truth: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&truth)?;
+            let s = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or_default().to_string();
+            let bad = truth.values().filter(|t| {
+                let set = files.siblings(&s(t, "osu")).unwrap_or_default();
+                !(set.iter().any(|(n, h)| *n == s(t, "audioName") && *h == s(t, "audio")) && set.iter().any(|(n, h)| *n == s(t, "bgName") && *h == s(t, "bg")))
+            }).count();
+            println!("{} of {} beatmaps resolved correctly", truth.len() - bad, truth.len());
+        }
+        return Ok(());
     }
     if args.first().map(String::as_str) == Some("--fetch-attributes") {
         // `--fetch-attributes <mods> ...`: one modded attribute request per cached beatmap, in order.

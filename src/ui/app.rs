@@ -499,7 +499,7 @@ impl App {
         let tx = self.jobs_tx.clone();
         let want_audio = s.track.is_none();
         std::thread::spawn(move || {
-            let beatmap = match Beatmap::load(&beatmap_path) {
+            let mut beatmap = match Beatmap::load(&beatmap_path) {
                 Ok(b) => b,
                 Err(e) => {
                     let _ = tx.send(Job::Failed { id, message: format!("{e:#}") });
@@ -509,6 +509,16 @@ impl App {
             if !beatmap.md5.eq_ignore_ascii_case(&replay.beatmap_md5) {
                 let _ = tx.send(Job::Failed { id, message: "The beatmap file doesn't match the replay (it was probably updated).".into() });
                 return;
+            }
+            // Beatmaps in the lazer store find their audio/background through lazer's database.
+            let mut lazer_error = None;
+            match crate::lazer::beatmap_files(&beatmap_path) {
+                Some(Ok(files)) => beatmap.files = Some(files),
+                Some(Err(e)) => {
+                    log::warn!("lazer files for {}: {e:#}", beatmap_path.display());
+                    lazer_error = Some(format!("{e:#}"));
+                }
+                None => {}
             }
             let mut replay_owned = (*replay).clone();
             if beatmap.format_version < 5 {
@@ -533,6 +543,10 @@ impl App {
                     Some(p) => audio::decode_file(&p).map(Arc::new).map_err(|e| format!("{e:#}")),
                     None => Err(if beatmap.audio_filename.is_empty() {
                         String::new()
+                    } else if let Some(e) = &lazer_error {
+                        format!("Audio not found: couldn't read lazer's database ({e})")
+                    } else if beatmap.files.is_some() {
+                        format!("Audio file \"{}\" not found in lazer's files", beatmap.audio_filename)
                     } else {
                         format!("Audio file \"{}\" not found next to the beatmap", beatmap.audio_filename)
                     }),

@@ -296,7 +296,7 @@ fn beatmaps(app: &mut App, ui: &mut egui::Ui) {
                         }
                 });
             });
-            row(ui, &p, "osu!lazer data folder", "Lazer stores beatmaps by hash; they can be found, but their music can't be matched without lazer's database", |ui| {
+            row(ui, &p, "osu!lazer data folder", "Beatmaps, music and backgrounds from lazer's file store (client.realm is only read, never changed)", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut s.lazer_folder).desired_width(260.0).hint_text("~/.local/share/osu"));
                 if ui.button("Browse…").clicked()
                     && let Some(d) = rfd::FileDialog::new().pick_folder() {

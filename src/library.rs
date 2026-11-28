@@ -17,7 +17,7 @@ pub struct IndexEntry {
     pub path: PathBuf,
     pub size: u64,
     pub mtime: u64,
-    /// True for files from the lazer store (audio cannot be resolved by filename there).
+    /// True for files from the lazer store (audio and background come from `client.realm`, see `lazer`).
     #[serde(default)]
     pub lazer: bool,
 }
@@ -209,7 +209,18 @@ impl Library {
             if let Ok(s) = serde_json::to_string(&file) {
                 let _ = std::fs::write(index_path(), s);
             }
-            *progress.message.lock() = format!("Indexed {} beatmaps", progress.found.load(Ordering::Relaxed));
+            let mut message = format!("Indexed {} beatmaps", progress.found.load(Ordering::Relaxed));
+            if !lazer_folder.trim().is_empty() && Path::new(&lazer_folder).join("files").is_dir() {
+                // Read lazer's database now so the first lazer beatmap opens with its music straight away.
+                match crate::lazer::load(Path::new(&lazer_folder)) {
+                    Ok(files) => message += &format!(" · {} lazer beatmap sets", files.set_count()),
+                    Err(e) => {
+                        log::warn!("lazer database: {e:#}");
+                        message += " · lazer database unreadable (no music for lazer beatmaps)";
+                    }
+                }
+            }
+            *progress.message.lock() = message;
             progress.running.store(false, Ordering::SeqCst);
         });
     }

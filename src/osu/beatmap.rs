@@ -94,6 +94,8 @@ pub struct Beatmap {
     pub md5: String,
     /// Folder the beatmap was loaded from (used to find audio/background).
     pub folder: Option<PathBuf>,
+    /// For beatmaps in the osu!lazer store: the set's files (`lazer::normalise`d name → path).
+    pub files: Option<std::collections::HashMap<String, PathBuf>>,
 }
 
 impl Beatmap {
@@ -301,16 +303,22 @@ impl Beatmap {
     }
 
     pub fn audio_path(&self) -> Option<PathBuf> {
-        let folder = self.folder.as_ref()?;
         if self.audio_filename.is_empty() {
             return None;
         }
-        find_case_insensitive(folder, &self.audio_filename)
+        self.resolve(&self.audio_filename)
     }
 
     pub fn background_path(&self) -> Option<PathBuf> {
-        let folder = self.folder.as_ref()?;
-        find_case_insensitive(folder, self.background.as_ref()?)
+        self.resolve(self.background.as_ref()?)
+    }
+
+    /// A file the beatmap refers to: from the lazer set's file list, or next to the `.osu`.
+    fn resolve(&self, name: &str) -> Option<PathBuf> {
+        if let Some(files) = &self.files {
+            return files.get(&crate::lazer::normalise(name)).filter(|p| p.is_file()).cloned();
+        }
+        find_case_insensitive(self.folder.as_ref()?, name)
     }
 }
 

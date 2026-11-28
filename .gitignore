@@ -4,3 +4,8 @@
 *.AppImage
 .env
 /replays
+/tools/realm-fixture/bin
+/tools/realm-fixture/obj
+/tests/data/*.realm.lock
+/tests/data/*.realm.note
+/tests/data/*.realm.management
