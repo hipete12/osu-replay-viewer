@@ -365,7 +365,7 @@ fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, p.background5);
-    let label_w = 30.0;
+    let label_w = 42.0;
     let x_of = |t: f64| rect.left() + label_w + ((t - t0) / (t1 - t0)) as f32 * (rect.width() - label_w);
     let rows = ["Notes", "K1", "K2", "M1", "M2"];
     let row_h = rect.height() / rows.len() as f32;
@@ -549,8 +549,12 @@ fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx) {
         painter.text(rect.right_top() + vec2(-4.0, 2.0), Align2::RIGHT_TOP, format!("±{max:.0}ms"), theme::regular(10.0), p.light3);
     }
     if let Some(&(e, a, _)) = recent.last() {
-        let bpm = |interval: f64| if interval > 0.0 { 15000.0 / interval * ctx.replay.mods.rate } else { 0.0 };
-        ui.label(theme::subtle(p, format!("Last gap: {a:.0}ms vs {e:.0}ms expected · tapping ≈ {:.0} BPM (1/4) vs map {:.0}", bpm(a), bpm(e))));
+        let map_bpm = ctx.beatmap.timing_point_at(ctx.time).map(|t| 60000.0 / t.beat_length * ctx.replay.mods.rate).unwrap_or(0.0);
+        // Your tempo relative to the map: the same rhythm played with your recent intervals.
+        let n = recent.len().min(8);
+        let (se, sa) = recent[recent.len() - n..].iter().fold((0.0, 0.0), |(x, y), (e, a, _)| (x + e, y + a));
+        let yours = if sa > 0.0 { map_bpm * se / sa } else { 0.0 };
+        ui.label(theme::subtle(p, format!("Last gap: {a:.0}ms vs {e:.0}ms expected · your tempo over the last {n} gaps ≈ {yours:.0} BPM vs map {map_bpm:.0}")));
     } else {
         ui.label(theme::subtle(p, "Appears once you hit consecutive notes"));
     }

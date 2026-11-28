@@ -34,7 +34,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     egui::CentralPanel::no_frame().show(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        {
+    let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    if let Some(off) = app.debug_scroll {
+        sa = sa.vertical_scroll_offset(off);
+    }
+    sa
+}
+.show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(28, 18)).show(ui, |ui| {
                 ui.set_max_width(820.0);
                 let (icon, name) = SECTIONS[app.settings_section];
@@ -76,7 +83,7 @@ fn row(ui: &mut egui::Ui, p: &Palette, label: &str, hint: &str, control: impl Fn
             ui.label(theme::subtle(p, hint));
         }
     });
-    ui.horizontal(control);
+    ui.horizontal_top(control);
     ui.end_row();
 }
 
@@ -115,31 +122,37 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         row(ui, &p, "Panel columns", "How many columns of live panels to show next to the player", |ui| {
             ui.add(egui::Slider::new(&mut s.panel_columns, 1..=3));
         });
-        row(ui, &p, "Visible panels", "Toggle and reorder the live analysis panels", |ui| {
-            ui.vertical(|ui| {
-                let mut move_up = None;
-                for kind in PanelKind::ALL {
-                    let mut on = s.panels.contains(&kind);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut on, kind.title()).on_hover_text(kind.description()).changed() {
-                            if on {
-                                s.panels.push(kind);
-                            } else {
-                                s.panels.retain(|k| *k != kind);
-                            }
-                        }
-                        if on && s.panels.first() != Some(&kind) && ui.small_button("▲").on_hover_text("Move up").clicked() {
-                            move_up = Some(kind);
-                        }
-                    });
-                }
-                if let Some(k) = move_up
-                    && let Some(i) = s.panels.iter().position(|x| *x == k) {
-                        s.panels.swap(i, i - 1);
-                    }
-            });
-        });
     });
+    ui.label(RichText::new("VISIBLE PANELS").font(theme::bold(13.0)).color(p.light3));
+    ui.label(theme::subtle(&p, "Toggle and reorder the live analysis panels on the main tab"));
+    ui.add_space(2.0);
+    let s = &mut app.settings;
+    theme::card(&p).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let mut move_up = None;
+        for kind in PanelKind::ALL {
+            let mut on = s.panels.contains(&kind);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut on, RichText::new(kind.title()).font(theme::medium(14.0))).changed() {
+                    if on {
+                        s.panels.push(kind);
+                    } else {
+                        s.panels.retain(|k| *k != kind);
+                    }
+                }
+                if on && s.panels.first() != Some(&kind) && ui.small_button("▲").on_hover_text("Move up").clicked() {
+                    move_up = Some(kind);
+                }
+                ui.label(theme::subtle(&p, kind.description()));
+            });
+        }
+        if let Some(k) = move_up {
+            if let Some(i) = s.panels.iter().position(|x| *x == k) {
+                s.panels.swap(i, i - 1);
+            }
+        }
+    });
+    ui.add_space(14.0);
 }
 
 fn audio(app: &mut App, ui: &mut egui::Ui) {

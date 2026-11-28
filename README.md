@@ -4,6 +4,10 @@ A desktop app (Rust + egui) for watching osu!standard replays and analysing them
 
 Each replay is **re-simulated from its raw input with osu!stable's judgement rules**: hit windows, notelock, stacked-note click pass-through, the slider follow circle, the 36 ms legacy slider end and spinner RPM. That lets the app explain *why* every 100, 50, miss and slider break happened, not just count them.
 
+![Main tab: live replay player with live analysis panels](screenshots/main.png)
+
+> Screenshots show the built-in demo (an original, procedurally generated map and replay), so no copyrighted beatmap content is included.
+
 ## Features
 
 ### main: live player + live analysis
@@ -29,6 +33,40 @@ Each replay is **re-simulated from its raw input with osu!stable's judgement rul
   - **Tap rhythm**: your tap intervals against the map's rhythm (rushing or dragging).
   - **Slider & spinner**: cursor-to-ball distance against the follow circle, tick results, and spinner RPM.
 
+<table>
+<tr>
+<td><img src="screenshots/main-streams.png" alt="Streams with alternating keys"></td>
+<td><img src="screenshots/panels-slider.png" alt="Cursor speed, tap rhythm and slider tracking panels"></td>
+</tr>
+<tr>
+<td align="center">Streams with alternating K1/K2, stacked notes and live stats</td>
+<td align="center">Cursor speed, tap rhythm, and slider follow-circle tracking</td>
+</tr>
+</table>
+
+**Zoomed playfield showing a notelock.** The click (orange ring) landed on note 3 while note 1 was still waiting to be hit, so osu! ignored it:
+
+<img src="screenshots/playfield-notelock.png" alt="Zoomed-in playfield showing a notelocked click" width="560">
+
+**Seek bar.** Object density, kiai shading, and markers for misses (red), 100s (green) and 50s (yellow):
+
+![Seek bar with mistake markers and transport controls](screenshots/seekbar.png)
+
+**Live panels**, close up:
+
+<table>
+<tr>
+<td><img src="screenshots/panel-scatter.png" alt="Hit scatter panel"></td>
+<td><img src="screenshots/panel-keys.png" alt="Key press piano roll"></td>
+</tr>
+<tr>
+<td align="center">Hit scatter: recent hits relative to the circle (+ = average)</td>
+<td align="center">Key presses against note timing (orange = notelocked click)</td>
+</tr>
+</table>
+
+![Timing meter and current object details](screenshots/panel-timing-object.png)
+
 ### overview: the whole replay
 - Results-style header (grade, score, mods, CS/AR/OD/HP with rate-adjusted values, player profile and beatmap cover when the API is available).
 - Stat tiles: accuracy, UR (and converted UR), mean error, misses by cause, slider breaks, notelocks, stray clicks, cursor lead time, replay frame rate.
@@ -45,8 +83,19 @@ Each replay is **re-simulated from its raw input with osu!stable's judgement rul
 - **Charts** (click to jump): hit errors over time with a rolling mean, error distribution with a normal fit, accuracy and combo, HP, aim scatter, overshoot versus jump distance, cursor speed, taps per second.
 - **Tables**: per pattern (streams, bursts, jumps, low spacing, sliders, after pauses), per quarter (fatigue), jumps by distance and angle, key usage and hold times, replay versus re-simulation, and a filterable list of every mistake.
 
+![Overview: grade, stat tiles and improvement tips](screenshots/overview.png)
+![Overview charts: hit errors, distribution, accuracy/combo, health, aim scatter, overshoot](screenshots/overview-charts.png)
+![Overview tables: patterns, fatigue, jumps by distance and angle, keys, simulation check](screenshots/overview-tables.png)
+![Mistakes list with jump-to buttons](screenshots/overview-mistakes.png)
+
 ### compare
 Load several replays (yours or other players') for side-by-side stats, overlaid hit error distributions, rolling UR, per-note timing on the same map, and ghost cursors in the player.
+
+![Compare tab: two players on the same map](screenshots/compare.png)
+
+Ghost cursors: another player's cursor (labelled) drawn in the player next to your own:
+
+<img src="screenshots/ghosts.png" alt="Ghost cursor of a second replay" width="560">
 
 ### settings
 Laid out like lazer's settings overlay:
@@ -57,6 +106,22 @@ Laid out like lazer's settings overlay:
 - which panels are visible and in what order, panel columns, scatter history, rolling windows;
 - beatmap folders;
 - osu! API usage.
+
+<table>
+<tr>
+<td><img src="screenshots/settings-general.png" alt="General settings"></td>
+<td><img src="screenshots/settings-playfield.png" alt="Playfield settings"></td>
+</tr>
+</table>
+
+## Download
+
+Grab the AppImage from the [Releases](../../releases) page, make it executable and run it:
+
+```bash
+chmod +x osu-replay-viewer-*-x86_64.AppImage
+./osu-replay-viewer-*-x86_64.AppImage
+```
 
 ## Using it
 
@@ -109,7 +174,13 @@ Linux needs the ALSA development headers to build (`libasound2-dev` on Debian/Ub
 
 Developer helpers:
 - `cargo run --example inspect -- replay.osr beatmap.osu` prints the analysis in the terminal;
-- `ORV_SCREENSHOT=out.png [ORV_TAB=overview] [ORV_TIME=ms]` renders the app, saves a screenshot and exits.
+- `ORV_SCREENSHOT=out.png` renders the app, saves a screenshot and exits. It's how the images in `screenshots/` were made. Optional variables:
+  - `ORV_TAB`, `ORV_TIME`: page and play-head time;
+  - `ORV_SCROLL`: scroll position;
+  - `ORV_ZOOM`, `ORV_PAN=x,y`: playfield zoom and pan;
+  - `ORV_GHOSTS=1`: show ghost cursors;
+  - `ORV_CROP=x,y,w,h`: crop to a region, in points;
+  - `ORV_WIDTH`: output width in pixels.
 
 ## Accuracy notes
 

@@ -97,7 +97,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     // ---- Right: live panels ----
     ui.scope_builder(UiBuilder::new().max_rect(right.shrink2(vec2(6.0, 8.0))), |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if let Some(off) = app.debug_scroll {
+            sa = sa.vertical_scroll_offset(off);
+        }
+        sa.show(ui, |ui| {
             let ctx = PanelCtx { map: &map, beatmap: &beatmap, analysis: &analysis, replay: &replay, time: app.clock.time, palette: &p };
             let cols = app.settings.panel_columns.clamp(1, 3);
             let kinds = app.settings.panels.clone();

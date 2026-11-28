@@ -30,7 +30,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let replay = s.replay.clone();
     let mut jump: Option<f64> = None;
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    {
+    let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    if let Some(off) = app.debug_scroll {
+        sa = sa.vertical_scroll_offset(off);
+    }
+    sa
+}
+.show(ui, |ui| {
         ui.add_space(10.0);
         egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
             header(app, ui);
@@ -530,7 +537,7 @@ fn mistakes_table(ui: &mut egui::Ui, p: &Palette, a: &Analysis, map: &crate::osu
         }
     });
     let rows: Vec<_> = a.mistakes.iter().filter(|m| state.mistake_filter.is_none_or(|f| f == m.kind)).collect();
-    egui::ScrollArea::vertical().max_height(360.0).id_salt("mistakes-scroll").show(ui, |ui| {
+    egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height(360.0).id_salt("mistakes-scroll").show(ui, |ui| {
         egui::Grid::new("mistakes").striped(true).num_columns(7).spacing([14.0, 4.0]).show(ui, |ui| {
             for h in ["", "Time", "Object", "Result", "Pattern", "Snap", "Details"] {
                 ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));

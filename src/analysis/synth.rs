@@ -101,7 +101,7 @@ pub fn demo_beatmap_text() -> String {
         "osu file format v14
 
 [General]
-AudioFilename: demo
+AudioFilename: 
 AudioLeadIn: 0
 PreviewTime: {offset}
 StackLeniency: 0.7
@@ -350,16 +350,17 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
             }
             if let crate::analysis::judge::EventKind::Object(j) = e.kind {
                 hp = match j {
-                    crate::analysis::judge::Judgement::Miss => (hp - 0.12).max(0.0),
-                    crate::analysis::judge::Judgement::Meh => (hp - 0.02).max(0.0),
-                    _ => (hp + 0.04).min(1.0),
+                    crate::analysis::judge::Judgement::Miss => (hp - 0.15).max(0.0),
+                    crate::analysis::judge::Judgement::Meh => (hp - 0.04).max(0.0),
+                    crate::analysis::judge::Judgement::Ok => (hp + 0.005).min(1.0),
+                    _ => (hp + 0.025).min(1.0),
                 };
             }
             events.next();
         }
         replay.life_bar.push(LifePoint { time: t, hp });
-        hp = (hp - 0.004).max(0.0);
-        t += 2000.0;
+        hp = (hp - 0.03).max(0.0);
+        t += 500.0;
     }
     replay
 }

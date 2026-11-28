@@ -9,7 +9,14 @@ use egui_plot::{Legend, Line, Plot, PlotPoints};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    {
+    let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    if let Some(off) = app.debug_scroll {
+        sa = sa.vertical_scroll_offset(off);
+    }
+    sa
+}
+.show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Compare replays").font(theme::bold(22.0)).color(p.content1));

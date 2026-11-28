@@ -143,6 +143,8 @@ pub struct App {
     applied_font: String,
     debug_frames: u32,
     debug_requested: bool,
+    /// Forced vertical scroll offset for the current page (screenshot hook only).
+    pub debug_scroll: Option<f32>,
     debug_done: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -184,6 +186,7 @@ impl App {
             show_help: false,
             debug_frames: 0,
             debug_requested: false,
+            debug_scroll: None,
             debug_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         // Refresh the beatmap index in the background (incremental, cheap when nothing changed).
@@ -443,7 +446,7 @@ impl App {
                 let track = match beatmap.audio_path() {
                     Some(p) => audio::decode_file(&p).map(Arc::new).map_err(|e| format!("{e:#}")),
                     None => Err(if beatmap.audio_filename.is_empty() {
-                        "Beatmap has no audio file".into()
+                        String::new()
                     } else {
                         format!("Audio file \"{}\" not found next to the beatmap", beatmap.audio_filename)
                     }),
@@ -1048,15 +1051,56 @@ impl App {
             if let Ok(sec) = std::env::var("ORV_SECTION").unwrap_or_default().parse::<usize>() {
                 self.settings_section = sec;
             }
+            if let Ok(i) = std::env::var("ORV_ACTIVE").unwrap_or_default().parse::<usize>() {
+                let t = self.clock.time;
+                self.set_active(i);
+                self.seek(t);
+            }
+            self.debug_scroll = std::env::var("ORV_SCROLL").ok().and_then(|v| v.parse().ok());
+        }
+        if self.debug_frames == 30 {
+            // Applied once loading has finished (set_active resets the view).
+            if let Ok(z) = std::env::var("ORV_ZOOM").unwrap_or_default().parse::<f32>() {
+                self.main_state.zoom = z;
+            }
+            if let Some((x, y)) = std::env::var("ORV_PAN").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().ok(), b.parse().ok()))) {
+                if let (Some(x), Some(y)) = (x, y) {
+                    self.main_state.pan = egui::vec2(x, y);
+                }
+            }
+            if std::env::var("ORV_GHOSTS").is_ok() {
+                for (i, s) in self.sessions.iter_mut().enumerate() {
+                    s.ghost = i != self.active;
+                }
+            }
+            if let Ok(t) = std::env::var("ORV_TIME").unwrap_or_default().parse::<f64>() {
+                self.seek(t);
+            }
         }
         let settled = self.sessions.iter().all(|s| matches!(s.status, SessionStatus::Ready | SessionStatus::NeedBeatmap(_) | SessionStatus::Unsupported(_) | SessionStatus::Failed(_)));
         if self.debug_frames >= 40 && (settled || self.debug_frames >= 400) && !self.debug_requested {
             self.debug_requested = true;
             let done = self.debug_done.clone();
+            let ppp = ctx.pixels_per_point();
+            log::info!("screenshot: pixels_per_point={ppp} screen={:?}", ctx.content_rect());
+            // ORV_CROP=x,y,w,h in UI points; ORV_WIDTH=output width in pixels.
+            let crop: Option<Vec<f32>> = std::env::var("ORV_CROP").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()).filter(|v: &Vec<f32>| v.len() == 4);
+            let out_width: Option<u32> = std::env::var("ORV_WIDTH").ok().and_then(|v| v.parse().ok());
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
                 let [w, h] = img.size;
                 let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
-                if let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                if let Some(mut buf) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                    if let Some(c) = &crop {
+                        let x = ((c[0] * ppp) as u32).min(w as u32 - 1);
+                        let y = ((c[1] * ppp) as u32).min(h as u32 - 1);
+                        let cw = ((c[2] * ppp) as u32).min(w as u32 - x);
+                        let ch = ((c[3] * ppp) as u32).min(h as u32 - y);
+                        buf = image::imageops::crop_imm(&buf, x, y, cw, ch).to_image();
+                    }
+                    if let Some(ow) = out_width.filter(|&ow| ow < buf.width()) {
+                        let oh = (buf.height() as f64 * ow as f64 / buf.width() as f64).round() as u32;
+                        buf = image::imageops::resize(&buf, ow, oh, image::imageops::FilterType::Lanczos3);
+                    }
                     let _ = buf.save(&path);
                 }
                 done.store(true, std::sync::atomic::Ordering::SeqCst);
