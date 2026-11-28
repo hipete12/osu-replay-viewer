@@ -129,6 +129,11 @@ pub struct Settings {
     pub online_lookup: bool,
     pub download_osu_files: bool,
     pub fetch_images: bool,
+
+    // History
+    /// Replay folders imported into the history automatically (opt-in).
+    pub replay_folders: Vec<String>,
+    pub watch_replays: bool,
 }
 
 impl Default for Settings {
@@ -184,6 +189,8 @@ impl Default for Settings {
             online_lookup: true,
             download_osu_files: true,
             fetch_images: true,
+            replay_folders: Vec::new(),
+            watch_replays: false,
         }
     }
 }

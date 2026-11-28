@@ -302,6 +302,32 @@ fn beatmaps(app: &mut App, ui: &mut egui::Ui) {
                     }
             });
         });
+        group(ui, &p, "Replay history", |ui| {
+            row(ui, &p, "Replay folders", "Replays here are added to the history tab (analysed with local beatmaps only)", |ui| {
+                ui.vertical(|ui| {
+                    let mut remove = None;
+                    for (i, f) in s.replay_folders.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(f).color(p.content2));
+                            if ui.small_button("✖").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        s.replay_folders.remove(i);
+                    }
+                    if ui.button("➕ Add folder…").clicked()
+                        && let Some(d) = rfd::FileDialog::new().set_title("Choose a replay folder").pick_folder()
+                    {
+                        s.replay_folders.push(d.to_string_lossy().to_string());
+                    }
+                });
+            });
+            row(ui, &p, "Watch for new replays", "Checks the folders every 10 seconds", |ui| {
+                ui.checkbox(&mut s.watch_replays, "");
+            });
+        });
     }
     theme::card(&p).show(ui, |ui| {
         ui.set_width(ui.available_width());

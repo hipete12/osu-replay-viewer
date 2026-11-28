@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod compare;
+pub mod history_tab;
 pub mod main_tab;
 pub mod overview;
 pub mod panels;

@@ -35,6 +35,7 @@ pub struct ScanProgress {
     pub message: Mutex<String>,
 }
 
+#[derive(Clone)]
 pub struct Library {
     entries: Arc<Mutex<HashMap<String, IndexEntry>>>,
     pub progress: Arc<ScanProgress>,

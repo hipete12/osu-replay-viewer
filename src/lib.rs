@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod api;
 pub mod audio;
+pub mod history;
 pub mod library;
 pub mod osu;
 pub mod settings;

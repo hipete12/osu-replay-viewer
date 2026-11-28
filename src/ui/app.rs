@@ -22,6 +22,7 @@ pub enum Tab {
     Main,
     Overview,
     Compare,
+    History,
     Settings,
 }
 
@@ -150,6 +151,13 @@ pub struct App {
     pub api_test: Option<Result<(), String>>,
     /// Credential fields being edited in Settings → Online.
     pub credential_edit: (String, String),
+    pub history: crate::history::History,
+    pub importer: crate::history::Importer,
+    last_history_scan: Option<Instant>,
+    last_history_save: Instant,
+    /// Replay paths that should open with their ghost cursor enabled.
+    pub ghost_paths: std::collections::HashSet<PathBuf>,
+    pub history_state: super::history_tab::HistoryState,
 }
 
 const SESSION_COLOURS: [Color32; 6] = [theme::PINK, theme::BLUE, theme::YELLOW, theme::GREEN_LIGHT, theme::ORANGE, theme::PURPLE];
@@ -163,6 +171,7 @@ impl App {
         let (jobs_tx, jobs_rx) = unbounded();
         let library = Library::load();
         let mut app = Self {
+            library: library.clone(),
             settings_saved: settings.clone(),
             applied_hue: settings.hue,
             applied_scale: settings.ui_scale,
@@ -171,7 +180,6 @@ impl App {
             palette,
             settings_changed_at: None,
             api: ApiClient::new(),
-            library,
             audio: AudioEngine::new(),
             sessions: Vec::new(),
             active: 0,
@@ -194,6 +202,12 @@ impl App {
             debug_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             api_test: None,
             credential_edit: Default::default(),
+            history: crate::history::History::load(),
+            importer: crate::history::Importer::new(library.clone()),
+            last_history_scan: None,
+            last_history_save: Instant::now(),
+            ghost_paths: Default::default(),
+            history_state: Default::default(),
         };
         // Refresh the beatmap index in the background (incremental, cheap when nothing changed).
         app.library.scan(app.settings.songs_folders.clone(), app.settings.lazer_folder.clone());
@@ -330,6 +344,7 @@ impl App {
         self.next_id += 1;
         let colour = SESSION_COLOURS[(id as usize - 1) % SESSION_COLOURS.len()];
         let replay = Arc::new(replay);
+        let ghost = path.as_ref().is_some_and(|p| self.ghost_paths.remove(p));
         self.sessions.push(Session {
             id,
             path,
@@ -348,7 +363,7 @@ impl App {
             avatar: None,
             colour,
             is_demo,
-            ghost: false,
+            ghost,
         });
         let idx = self.sessions.len() - 1;
         if !is_demo {
@@ -410,6 +425,22 @@ impl App {
             "Beatmap not found. Add a Songs folder or drop the .osz/.osu."
         };
         self.sessions[idx].status = SessionStatus::NeedBeatmap(why.into());
+    }
+
+    /// Collects background imports, rescans watched folders every 10 s and saves the history.
+    fn update_history(&mut self) {
+        while let Ok(entry) = self.importer.rx.try_recv() {
+            self.history.insert(entry);
+        }
+        if self.settings.watch_replays && self.last_history_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+            self.last_history_scan = Some(Instant::now());
+            let known = self.history.paths();
+            self.importer.scan(&self.settings.replay_folders, &known);
+        }
+        if self.last_history_save.elapsed() > Duration::from_secs(3) {
+            self.last_history_save = Instant::now();
+            self.history.save_if_dirty();
+        }
     }
 
     fn spawn_analysis(&mut self, idx: usize, beatmap_path: PathBuf) {
@@ -515,6 +546,12 @@ impl App {
                         s.analysis = Some(analysis);
                         s.replay = replay;
                         s.status = SessionStatus::Ready;
+                        if let (Some(path), false) = (&s.path, s.is_demo)
+                            && let (Some(key), Some(b), Some(m), Some(a)) = (crate::history::file_md5(path), &s.beatmap, &s.map, &s.analysis)
+                        {
+                            let entry = crate::history::HistoryEntry::new(key, path.clone(), &s.replay).with_analysis(b, m, a);
+                            self.history.insert(entry);
+                        }
                         if i == self.active {
                             self.set_active(i);
                         }
@@ -731,7 +768,8 @@ impl App {
             c(Modifiers::NONE, Key::Num1, KeyAction::Tab(Tab::Main));
             c(Modifiers::NONE, Key::Num2, KeyAction::Tab(Tab::Overview));
             c(Modifiers::NONE, Key::Num3, KeyAction::Tab(Tab::Compare));
-            c(Modifiers::NONE, Key::Num4, KeyAction::Tab(Tab::Settings));
+            c(Modifiers::NONE, Key::Num4, KeyAction::Tab(Tab::History));
+            c(Modifiers::NONE, Key::Num5, KeyAction::Tab(Tab::Settings));
             c(Modifiers::COMMAND, Key::O, KeyAction::Open);
             c(Modifiers::NONE, Key::F1, KeyAction::Help);
             c(Modifiers::NONE, Key::Escape, KeyAction::CloseHelp);
@@ -850,7 +888,7 @@ impl App {
                 ui.label(RichText::new("osu!").font(theme::bold(20.0)).color(theme::PINK));
                 ui.label(RichText::new("replay viewer").font(theme::semibold(16.0)).color(p.content2));
                 ui.add_space(18.0);
-                for (tab, label) in [(Tab::Main, "main"), (Tab::Overview, "overview"), (Tab::Compare, "compare"), (Tab::Settings, "settings")] {
+                for (tab, label) in [(Tab::Main, "main"), (Tab::Overview, "overview"), (Tab::Compare, "compare"), (Tab::History, "history"), (Tab::Settings, "settings")] {
                     let active = self.tab == tab;
                     let text = RichText::new(label).font(if active { theme::bold(15.0) } else { theme::medium(15.0) }).color(if active { p.content1 } else { p.light3 });
                     let resp = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
@@ -979,7 +1017,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Home / End", "Jump to start / end"),
     ("Scroll on playfield", "Zoom in/out (drag to pan)"),
     ("Z", "Reset playfield zoom"),
-    ("1 – 4", "Switch tabs"),
+    ("1 – 5", "Switch tabs"),
     ("Ctrl + O", "Open files"),
     ("F1", "Show this help"),
 ];
@@ -1009,6 +1047,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.handle_jobs(&ctx);
         self.handle_api(&ctx);
+        self.update_history();
         self.handle_dropped_files(&ctx);
         self.handle_keys(&ctx);
         self.update_playback();
@@ -1020,6 +1059,7 @@ impl eframe::App for App {
             Tab::Main => super::main_tab::show(self, ui),
             Tab::Overview => super::overview::show(self, ui),
             Tab::Compare => super::compare::show(self, ui),
+            Tab::History => super::history_tab::show(self, ui),
             Tab::Settings => super::settings_ui::show(self, ui),
         });
         self.draw_toasts(&ctx);
@@ -1051,6 +1091,7 @@ impl App {
                 "overview" => Tab::Overview,
                 "compare" => Tab::Compare,
                 "settings" => Tab::Settings,
+                "history" => Tab::History,
                 _ => Tab::Main,
             };
             if let Ok(t) = std::env::var("ORV_TIME").unwrap_or_default().parse::<f64>() {
