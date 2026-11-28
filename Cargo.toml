@@ -1,0 +1,40 @@
+[package]
+name = "osu-replay-viewer"
+version = "0.1.0"
+edition = "2024"
+description = "In-depth osu! replay viewer and analyser"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+crossbeam-channel = "0.5.17"
+directories = "6.0.0"
+eframe = "0.37.0"
+egui = "0.37.0"
+egui_plot = "0.38.0"
+env_logger = "0.11.12"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp"] }
+log = "0.4.35"
+lzma-rs = "0.3.0"
+md-5 = "0.11.0"
+parking_lot = "0.13.0"
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+symphonia = { version = "0.6.1", features = ["mp3", "ogg", "vorbis", "wav", "pcm", "flac"] }
+toml = "1.2.3"
+ureq = "3.5.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
