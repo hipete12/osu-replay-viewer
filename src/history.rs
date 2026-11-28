@@ -22,6 +22,10 @@ pub struct HistoryStats {
     pub slider_breaks: u32,
     pub notelocks: u32,
     pub lazer_rules: bool,
+    #[serde(default)]
+    pub stars: f64,
+    #[serde(default)]
+    pub pp: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +81,8 @@ impl HistoryEntry {
             slider_breaks: a.sim.counts.slider_breaks,
             notelocks: a.sim.counts.notelocks,
             lazer_rules: a.sim.ruleset == Ruleset::Lazer,
+            stars: a.difficulty.attributes.star_rating,
+            pp: a.pp.total,
         });
         self
     }

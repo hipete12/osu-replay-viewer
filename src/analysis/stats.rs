@@ -241,6 +241,11 @@ pub struct Analysis {
     pub mean_arrival_lead: Option<f64>,
     /// Differences between our simulation and the counts stored in the replay.
     pub sim_matches_replay: bool,
+    /// Star rating, attributes and strains (with the replay's mods).
+    pub difficulty: crate::difficulty::Difficulty,
+    pub pp: crate::difficulty::performance::Performance,
+    /// pp with misses, dropped slider ends and tick misses turned into hits and full combo.
+    pub pp_fc: crate::difficulty::performance::Performance,
 }
 
 pub fn object_contexts(beatmap: &Beatmap, map: &PlayableBeatmap) -> Vec<ObjectContext> {
@@ -626,7 +631,15 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
         && sim.counts.n50 == replay.count_50 as u32
         && sim.counts.miss == replay.count_miss as u32;
 
+    let difficulty = crate::difficulty::calculate(map, &replay.mods);
+    let (play, fc) = crate::difficulty::score_states(replay, &difficulty.attributes);
+    let pp = crate::difficulty::performance::calculate(&difficulty.attributes, &play, &replay.mods, &map.difficulty);
+    let pp_fc = crate::difficulty::performance::calculate(&difficulty.attributes, &fc, &replay.mods, &map.difficulty);
+
     Analysis {
+        difficulty,
+        pp,
+        pp_fc,
         sim,
         contexts,
         hits,

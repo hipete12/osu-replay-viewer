@@ -4,7 +4,7 @@ use super::theme::{self, Palette};
 use crate::analysis::judge::{EventKind, Judgement};
 use crate::analysis::synth;
 use crate::analysis::{Analysis, analyse};
-use crate::api::{ApiClient, ApiPayload, ApiRequest, OnlineAttributes, OnlineBeatmap, OnlineUser};
+use crate::api::{ApiClient, ApiPayload, ApiRequest, OnlineBeatmap, OnlineUser};
 use crate::audio::{self, AudioEngine, Track};
 use crate::library::{Library, downloaded_beatmap_path};
 use crate::osu::beatmap::{Beatmap, EARLY_VERSION_TIMING_OFFSET, NestedKind, ObjectKind, PlayableBeatmap};
@@ -51,7 +51,6 @@ pub struct Session {
     pub background: Option<TextureHandle>,
     pub online_beatmap: Option<OnlineBeatmap>,
     pub online_user: Option<OnlineUser>,
-    pub attributes: Option<OnlineAttributes>,
     pub cover: Option<TextureHandle>,
     pub avatar: Option<TextureHandle>,
     pub colour: Color32,
@@ -358,7 +357,6 @@ impl App {
             background: None,
             online_beatmap: None,
             online_user: None,
-            attributes: None,
             cover: None,
             avatar: None,
             colour,
@@ -555,7 +553,6 @@ impl App {
                         if i == self.active {
                             self.set_active(i);
                         }
-                        self.request_attributes(i);
                     }
                 }
                 Job::Audio { id, track } => {
@@ -586,23 +583,6 @@ impl App {
         }
     }
 
-    fn request_attributes(&mut self, idx: usize) {
-        if !self.online_allowed() {
-            return;
-        }
-        let s = &self.sessions[idx];
-        let Some(o) = &s.online_beatmap else { return };
-        // Only difficulty-affecting mods matter (and keep cache keys small).
-        let mut bits = s.replay.mods.legacy.0
-            & (LegacyMods::EASY | LegacyMods::HARD_ROCK | LegacyMods::DOUBLE_TIME | LegacyMods::HALF_TIME | LegacyMods::FLASHLIGHT | LegacyMods::NIGHTCORE);
-        if bits & LegacyMods::NIGHTCORE != 0 {
-            bits = (bits & !LegacyMods::NIGHTCORE) | LegacyMods::DOUBLE_TIME;
-        }
-        if bits != 0 {
-            self.api.request(ApiRequest::Attributes { beatmap_id: o.id, mods: bits });
-        }
-    }
-
     fn handle_api(&mut self, ctx: &egui::Context) {
         for resp in self.api.poll() {
             match (&resp.request, resp.payload) {
@@ -618,9 +598,6 @@ impl App {
                         if self.sessions[i].status == SessionStatus::LookingUpOnline {
                             self.sessions[i].status = SessionStatus::Downloading;
                             self.api.request(ApiRequest::OsuFile { beatmap_id: o.id, md5: md5.clone() });
-                        }
-                        if self.sessions[i].ready() {
-                            self.request_attributes(i);
                         }
                     }
                 }
@@ -666,15 +643,6 @@ impl App {
                     for s in self.sessions.iter_mut() {
                         if (id.is_some() && s.replay.lazer_user_id == *id) || s.replay.player.eq_ignore_ascii_case(name) {
                             s.online_user = Some(u.clone());
-                        }
-                    }
-                }
-                (ApiRequest::Attributes { beatmap_id, mods }, ApiPayload::Json(j)) => {
-                    if let Some(a) = OnlineAttributes::from_json(&j) {
-                        for s in self.sessions.iter_mut() {
-                            if s.online_beatmap.as_ref().is_some_and(|o| o.id == *beatmap_id) && (s.replay.mods.legacy.0 & *mods) != 0 {
-                                s.attributes = Some(a.clone());
-                            }
                         }
                     }
                 }

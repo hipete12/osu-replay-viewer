@@ -52,7 +52,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 theme::card(&p).show(&mut cols[0], |ui| {
                     theme::section_title(ui, &p, "Hit errors over time");
                     let rolling = rolling_timing(&a.hits, app.settings.rolling_window);
-                    let resp = Plot::new("errors-time").height(240.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
+                    let resp = Plot::new("errors-time").height(240.0).allow_scroll(false).legend(Legend::default()).link_axis(egui::Id::unique("timeline-x"), [true, false]).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         for (w, c) in [(d.window_50, theme::YELLOW), (d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
                             pu.hline(HLine::new("", w).color(with_alpha(c, 0.35)));
                             pu.hline(HLine::new("", -w).color(with_alpha(c, 0.35)));
@@ -114,6 +114,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     });
                 });
+            });
+            ui.add_space(10.0);
+            // ---------- Strain (aligned with the hit errors above) / pp ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| {
+                    theme::section_title(ui, &p, "Strain");
+                    let st = &a.difficulty.strains;
+                    let series = |v: &[f64]| -> Vec<[f64; 2]> { st.times.iter().zip(v).map(|(&t, &y)| [t, y]).collect() };
+                    let resp = Plot::new("strain")
+                        .height(160.0)
+                        .allow_scroll(false)
+                        .include_y(0.0)
+                        .legend(Legend::default())
+                        .link_axis(egui::Id::unique("timeline-x"), [true, false])
+                        .x_axis_formatter(|m, _| fmt_time(m.value))
+                        .show(ui, |pu| {
+                            pu.line(Line::new("aim", PlotPoints::new(series(&st.aim))).color(theme::PINK).width(1.5));
+                            pu.line(Line::new("speed", PlotPoints::new(series(&st.speed))).color(theme::BLUE).width(1.5));
+                            if !st.flashlight.is_empty() {
+                                pu.line(Line::new("flashlight", PlotPoints::new(series(&st.flashlight))).color(theme::YELLOW).width(1.5));
+                            }
+                            for r in a.sim.results.iter().filter(|r| r.judgement == Judgement::Miss) {
+                                pu.vline(VLine::new("miss", map.objects[r.index].start_time).color(with_alpha(theme::RED, 0.45)));
+                            }
+                            pu.pointer_coordinate()
+                        });
+                    if resp.response.clicked()
+                        && let Some(c) = resp.inner
+                    {
+                        jump = Some(c.x);
+                    }
+                });
+                theme::card(&p).show(&mut cols[1], |ui| pp_card(ui, &p, &a));
             });
             ui.add_space(10.0);
             // ---------- Accuracy / combo / HP ----------
@@ -287,7 +320,7 @@ fn header(app: &App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("[{}]", b.metadata.version)).font(theme::semibold(15.0)).color(p.content2));
                     ui.label(RichText::new(format!("mapped by {}", b.metadata.creator)).color(p.light2));
-                    let stars = s.attributes.as_ref().map(|a| a.star_rating).or(s.online_beatmap.as_ref().map(|o| o.star_rating));
+                    let stars = s.analysis.as_ref().map(|a| a.difficulty.attributes.star_rating).or(s.online_beatmap.as_ref().map(|o| o.star_rating));
                     if let Some(st) = stars {
                         theme::pill(ui, &format!("★ {st:.2}"), theme::star_colour(st), if st < 6.5 { Color32::BLACK } else { theme::YELLOW });
                     }
@@ -301,6 +334,9 @@ fn header(app: &App, ui: &mut egui::Ui) {
                     ui.label(RichText::new(format!("{}", r.score)).font(theme::bold(18.0)).color(Color32::WHITE));
                     ui.label(RichText::new(format!("{:.2}%", r.accuracy() * 100.0)).font(theme::bold(18.0)).color(Color32::WHITE));
                     ui.label(RichText::new(format!("{}x / {}x", r.max_combo, map.max_combo)).font(theme::bold(18.0)).color(Color32::WHITE));
+                    if let Some(a) = &s.analysis {
+                        ui.label(RichText::new(format!("{:.0}pp", a.pp.total)).font(theme::bold(18.0)).color(theme::PINK));
+                    }
                     for m in &r.mods.acronyms {
                         theme::pill(ui, m, theme::mod_colour(m), Color32::BLACK);
                     }
@@ -392,6 +428,37 @@ fn stat_tiles(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu:
         theme::stat_tile(ui, p, "Cursor lead", &lead, p.content1, "Average time your cursor was already on the note before you clicked");
         let hz = if a.cursor.median_frame_interval > 0.0 { 1000.0 / a.cursor.median_frame_interval } else { 0.0 };
         theme::stat_tile(ui, p, "Replay frames", &format!("{:.0} Hz", hz), p.content1, &format!("{} frames, median interval {:.1}ms", replay.frames.len(), a.cursor.median_frame_interval));
+    });
+}
+
+fn pp_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
+    let attrs = &a.difficulty.attributes;
+    theme::section_title(ui, p, &format!("★ {:.2}", attrs.star_rating));
+    let (pp, fc) = (&a.pp, &a.pp_fc);
+    egui::Grid::new("pp-grid").num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
+        for h in ["", "★", "pp", "if FC"] {
+            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
+        }
+        ui.end_row();
+        let mut row = |name: &str, stars: Option<f64>, v: f64, f: f64| {
+            ui.label(name);
+            ui.label(stars.map(|s| format!("{s:.2}")).unwrap_or_default());
+            ui.label(format!("{v:.1}"));
+            ui.label(RichText::new(format!("{f:.1}")).color(p.light2));
+            ui.end_row();
+        };
+        row("Aim", Some(attrs.aim), pp.aim, fc.aim);
+        row("Speed", Some(attrs.speed), pp.speed, fc.speed);
+        row("Accuracy", None, pp.accuracy, fc.accuracy);
+        row("Reading", Some(attrs.reading), pp.reading, fc.reading);
+        if let Some(fl) = attrs.flashlight {
+            row("Flashlight", Some(fl), pp.flashlight, fc.flashlight);
+        }
+        ui.label(RichText::new("Total").font(theme::bold(14.0)));
+        ui.label("");
+        ui.label(RichText::new(format!("{:.1}", pp.total)).font(theme::bold(14.0)).color(theme::PINK));
+        ui.label(RichText::new(format!("{:.1}", fc.total)).font(theme::bold(14.0)).color(p.light2));
+        ui.end_row();
     });
 }
 

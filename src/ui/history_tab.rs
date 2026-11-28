@@ -153,8 +153,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             theme::card(&p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::Grid::new("history-table").striped(true).num_columns(12).spacing([14.0, 5.0]).show(ui, |ui| {
-                    for h in ["Date", "Map", "Player", "Mods", "", "Acc", "Miss", "Combo", "UR", "Mean", "Aim", ""] {
+                egui::Grid::new("history-table").striped(true).num_columns(14).spacing([14.0, 5.0]).show(ui, |ui| {
+                    for h in ["Date", "Map", "Player", "Mods", "", "★", "pp", "Acc", "Miss", "Combo", "UR", "Mean", "Aim", ""] {
                         ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3));
                     }
                     ui.end_row();
@@ -167,6 +167,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.label(&e.player);
                         ui.label(&e.mods);
                         ui.label(RichText::new(&e.grade).font(theme::bold(13.0)).color(theme::rank_colour(&e.grade)));
+                        match e.stats.as_ref().filter(|s| s.stars > 0.0) {
+                            Some(s) => {
+                                ui.label(format!("{:.2}", s.stars));
+                                ui.label(RichText::new(format!("{:.0}", s.pp)).color(theme::PINK));
+                            }
+                            None => {
+                                ui.label(RichText::new("–").color(p.light4));
+                                ui.label(RichText::new("–").color(p.light4));
+                            }
+                        }
                         ui.label(format!("{:.2}%", e.accuracy * 100.0));
                         ui.label(e.misses.to_string());
                         ui.label(match e.map_max_combo {
