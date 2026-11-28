@@ -210,7 +210,7 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         }
         ui.vertical(|ui| {
             if recent.is_empty() {
-                ui.label(theme::subtle(p, "No hits yet"));
+                ui.label(theme::subtle(p, "–"));
                 return;
             }
             let n = recent.len() as f32;
@@ -230,7 +230,6 @@ fn hit_scatter(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
                 }
             });
             ui.add_space(4.0);
-            ui.label(theme::subtle(p, "+ = average of shown hits"));
         });
     });
 }
@@ -310,7 +309,7 @@ fn current_object(ui: &mut egui::Ui, ctx: &PanelCtx) {
     egui::Grid::new("current-object").num_columns(4).spacing([12.0, 3.0]).show(ui, |ui| {
         let snap = if c.snap > 0.0 { snap_label(c.snap) } else { "–".into() };
         ui.label(RichText::new("Time").color(p.light3));
-        ui.label(crate::analysis::insights::fmt_time(o.start_time));
+        ui.label(crate::analysis::fmt_time(o.start_time));
         ui.label(RichText::new("Snap").color(p.light3));
         ui.label(format!("{snap} ({:.0}ms)", if c.gap.is_finite() { c.gap } else { 0.0 }));
         ui.end_row();
@@ -337,10 +336,11 @@ fn current_object(ui: &mut egui::Ui, ctx: &PanelCtx) {
     if judged
         && let Some(reason) = &res.miss_reason {
             let text = match reason {
-                MissReason::Aim { distance_from_edge, time_error } => format!("Aim miss: clicked {distance_from_edge:.0}px outside the circle ({time_error:+.0}ms)"),
-                MissReason::TooEarly { time_error } => format!("Clicked {:.0}ms too early (outside the 50 window)", -time_error),
-                MissReason::Notelock { blocking_object } => format!("Notelocked — object #{} was still waiting to be hit", blocking_object + 1),
-                MissReason::SpinnerIncomplete { progress } => format!("Spinner only {:.0}% complete", progress * 100.0),
+                MissReason::Aim { distance_from_edge, time_error } => format!("Aim: {distance_from_edge:.0} px outside ({time_error:+.0} ms)"),
+                MissReason::TooEarly { time_error } => format!("Too early: {:.0} ms", -time_error),
+                MissReason::Notelock { blocking_object } => format!("Notelocked by #{}", blocking_object + 1),
+                MissReason::SpinnerIncomplete { progress } => format!("Spinner {:.0}%", progress * 100.0),
+                MissReason::Skipped { by } => format!("Skipped: #{} hit first", by + 1),
                 other => other.label().to_string(),
             };
             ui.add_space(4.0);
@@ -348,7 +348,7 @@ fn current_object(ui: &mut egui::Ui, ctx: &PanelCtx) {
         }
     if let Some(sl) = &res.slider {
         let dropped = sl.nested.iter().filter(|n| !n.hit && n.time <= ctx.time).count();
-        ui.label(theme::subtle(p, format!("Slider: {}/{} parts hit so far, {} dropped, {} ticks, {} repeats", sl.nested.iter().filter(|n| n.hit && n.time <= ctx.time).count() + sl.head_hit as usize, sl.total(), dropped, sl.nested.iter().filter(|n| n.kind == NestedKind::Tick).count(), o.slider.as_ref().map(|s| s.span_count - 1).unwrap_or(0))));
+        ui.label(theme::subtle(p, format!("Slider {}/{} · {} dropped · {} ticks · {} repeats", sl.nested.iter().filter(|n| n.hit && n.time <= ctx.time).count() + sl.head_hit as usize, sl.total(), dropped, sl.nested.iter().filter(|n| n.kind == NestedKind::Tick).count(), o.slider.as_ref().map(|s| s.span_count - 1).unwrap_or(0))));
     }
 }
 
@@ -424,7 +424,6 @@ fn key_timeline(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         let ht = t0 + ((hp.x - rect.left() - label_w) / (rect.width() - label_w)) as f64 * (t1 - t0);
         resp.on_hover_text(format!("{:+.0}ms from now", ht - ctx.time));
     }
-    ui.label(theme::subtle(p, "Bars = key held · orange = notelocked click · dots = notes coloured by result"));
 }
 
 fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
@@ -457,7 +456,7 @@ fn cursor_speed(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
     let cur = speed.get(speed.partition_point(|x| x.0 <= ctx.time).saturating_sub(1)).map(|x| x.1).unwrap_or(0.0);
     painter.text(rect.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, format!("{:.0} px/s", cur * 1000.0), theme::bold(14.0), Color32::WHITE);
     painter.text(rect.right_top() + vec2(-6.0, 4.0), Align2::RIGHT_TOP, format!("peak {:.0} px/s", max * 1000.0), theme::regular(11.0), p.light3);
-    ui.label(theme::subtle(p, "osu!pixels per second · vertical lines = notes"));
+    ui.label(theme::subtle(p, "px/s"));
 }
 
 fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
@@ -509,7 +508,7 @@ fn aim_analysis(ui: &mut egui::Ui, ctx: &PanelCtx, settings: &Settings) {
         let (cursor, _) = crate::analysis::judge::cursor_at(&ctx.replay.frames, ctx.time);
         let dist = cursor.distance(next.pos);
         let dt = next.start_time - ctx.time;
-        ui.label(theme::subtle(p, format!("Next note: {dist:.0}px away in {dt:.0}ms → needs {:.0} px/s", if dt > 0.0 { (dist - radius).max(0.0) as f64 / dt * 1000.0 } else { 0.0 })));
+        ui.label(theme::subtle(p, format!("next {dist:.0} px / {dt:.0} ms → {:.0} px/s", if dt > 0.0 { (dist - radius).max(0.0) as f64 / dt * 1000.0 } else { 0.0 })));
     }
 }
 
@@ -554,9 +553,9 @@ fn tap_rhythm(ui: &mut egui::Ui, ctx: &PanelCtx) {
         let n = recent.len().min(8);
         let (se, sa) = recent[recent.len() - n..].iter().fold((0.0, 0.0), |(x, y), (e, a, _)| (x + e, y + a));
         let yours = if sa > 0.0 { map_bpm * se / sa } else { 0.0 };
-        ui.label(theme::subtle(p, format!("Last gap: {a:.0}ms vs {e:.0}ms expected · your tempo over the last {n} gaps ≈ {yours:.0} BPM vs map {map_bpm:.0}")));
+        ui.label(theme::subtle(p, format!("gap {a:.0} / {e:.0} ms · {yours:.0} vs {map_bpm:.0} BPM ({n})")));
     } else {
-        ui.label(theme::subtle(p, "Appears once you hit consecutive notes"));
+        ui.label(theme::subtle(p, "–"));
     }
 }
 
@@ -565,7 +564,7 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
     // Most recent slider/spinner that has started.
     let idx = ctx.map.objects.iter().enumerate().rev().find(|(_, o)| o.kind != ObjectKind::Circle && o.start_time <= ctx.time + 200.0).map(|(i, _)| i);
     let Some(i) = idx else {
-        ui.label(theme::subtle(p, "No slider or spinner yet"));
+        ui.label(theme::subtle(p, "–"));
         return;
     };
     let o = &ctx.map.objects[i];
@@ -609,7 +608,7 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
         ui.label(theme::subtle(
             p,
             format!(
-                "Cursor-to-ball distance · green = tracking · dots = ticks/repeats/end ({}/{} hit) · {} span(s), {:.0}ms",
+                "{}/{} parts · {} span(s) · {:.0} ms",
                 sl.hits(),
                 sl.total(),
                 sd.span_count,
@@ -635,7 +634,7 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx) {
         if nx >= rect.left() && nx <= rect.right() {
             painter.line_segment([pos2(nx, rect.top()), pos2(nx, rect.bottom())], Stroke::new(2.0, Color32::WHITE));
         }
-        ui.label(theme::subtle(p, format!("{:.1} / {} spins · avg {:.0} RPM · peak {:.0} RPM", sp.rotations, sp.required, sp.avg_rpm * rate, sp.max_rpm * rate)));
+        ui.label(theme::subtle(p, format!("{:.1} / {} spins · avg {:.0} · peak {:.0} RPM", sp.rotations, sp.required, sp.avg_rpm * rate, sp.max_rpm * rate)));
     }
     let _ = StrokeKind::Inside;
 }

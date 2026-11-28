@@ -2,7 +2,7 @@
 
 use super::app::{App, KeyAction};
 use super::theme::{self, with_alpha};
-use crate::analysis::insights::fmt_time;
+use crate::analysis::fmt_time;
 use crate::analysis::stats::MistakeKind;
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 

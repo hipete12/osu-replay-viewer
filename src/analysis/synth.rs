@@ -331,7 +331,7 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
         is_lazer: false,
     };
     // Fill in the "recorded" statistics from our own simulation so the demo is self-consistent.
-    let sim = crate::analysis::judge::simulate(map, &replay.frames);
+    let sim = crate::analysis::judge::simulate(map, &replay.frames, crate::analysis::judge::Ruleset::Stable);
     replay.count_300 = sim.counts.n300 as u16;
     replay.count_100 = sim.counts.n100 as u16;
     replay.count_50 = sim.counts.n50 as u16;
@@ -368,7 +368,7 @@ pub fn synth_replay(map: &PlayableBeatmap, beatmap_md5: &str, params: &SynthPara
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::judge::{Judgement, MissReason, simulate};
+    use crate::analysis::judge::{Judgement, MissReason, Ruleset, simulate};
     use crate::osu::beatmap::Beatmap;
 
     fn demo() -> (Beatmap, PlayableBeatmap) {
@@ -382,7 +382,7 @@ mod tests {
         let (b, p) = demo();
         let params = SynthParams { timing_bias: 0.0, timing_sigma: 0.0, aim_sigma: 0.0, overshoot: 0.0, fatigue: 0.0, ..Default::default() };
         let r = synth_replay(&p, &b.md5, &params);
-        let sim = simulate(&p, &r.frames);
+        let sim = simulate(&p, &r.frames, Ruleset::Stable);
         assert_eq!(sim.counts.miss, 0, "{:?}", sim.results.iter().filter(|r| r.judgement == Judgement::Miss).map(|r| (r.index, r.miss_reason)).collect::<Vec<_>>());
         assert_eq!(sim.counts.n100 + sim.counts.n50, 0);
         assert_eq!(sim.counts.max_combo, p.max_combo);
@@ -394,7 +394,7 @@ mod tests {
         let (b, p) = demo();
         let params = SynthParams { timing_bias: -10.0, timing_sigma: 8.0, aim_sigma: 0.0, overshoot: 0.0, fatigue: 0.0, ..Default::default() };
         let r = synth_replay(&p, &b.md5, &params);
-        let sim = simulate(&p, &r.frames);
+        let sim = simulate(&p, &r.frames, Ruleset::Stable);
         let errs: Vec<f64> = sim.results.iter().filter_map(|r| r.timing_error()).collect();
         let mean = errs.iter().sum::<f64>() / errs.len() as f64;
         let sd = (errs.iter().map(|e| (e - mean).powi(2)).sum::<f64>() / errs.len() as f64).sqrt();
@@ -407,7 +407,7 @@ mod tests {
         let (b, p) = demo();
         let params = SynthParams { timing_sigma: 0.0, timing_bias: 0.0, aim_sigma: 0.0, overshoot: 80.0, fatigue: 0.0, ..Default::default() };
         let r = synth_replay(&p, &b.md5, &params);
-        let sim = simulate(&p, &r.frames);
+        let sim = simulate(&p, &r.frames, Ruleset::Stable);
         let aim_misses = sim.results.iter().filter(|r| matches!(r.miss_reason, Some(MissReason::Aim { .. }))).count();
         assert!(aim_misses > 10, "aim misses {aim_misses}");
     }
@@ -418,8 +418,8 @@ mod tests {
         let r = synth_replay(&p, &b.md5, &SynthParams::default());
         let back = Replay::parse(&r.encode().unwrap()).unwrap();
         assert_eq!(back.frames.len(), r.frames.len());
-        let sim_a = simulate(&p, &r.frames);
-        let sim_b = simulate(&p, &back.frames);
+        let sim_a = simulate(&p, &r.frames, Ruleset::Stable);
+        let sim_b = simulate(&p, &back.frames, Ruleset::Stable);
         assert_eq!(sim_a.counts.n300, sim_b.counts.n300);
         assert_eq!(sim_a.counts.miss, sim_b.counts.miss);
     }
@@ -444,7 +444,6 @@ mod analysis_tests {
         assert!(jumps.objects > 10);
         assert!(jumps.mean_along > 4.0, "overshoot {}", jumps.mean_along);
         assert!(a.patterns.iter().any(|x| x.pattern == Some(Pattern::Stream) && x.objects >= 20));
-        assert!(a.insights.iter().any(|i| i.title.contains("early")), "{:#?}", a.insights.iter().map(|i| &i.title).collect::<Vec<_>>());
         assert!(a.keys.stream_alternation.unwrap() > 0.9);
     }
 }
@@ -480,11 +479,23 @@ mod real_map_tests {
                 continue;
             }
             let r = synth_replay(&p, &b.md5, &params);
-            let sim = simulate(&p, &r.frames);
             checked += 1;
-            let bad: Vec<_> = sim.results.iter().filter(|x| x.judgement != Judgement::Great).map(|x| (x.index, x.judgement, x.miss_reason)).take(5).collect();
-            if !bad.is_empty() || sim.counts.slider_breaks > 0 {
-                failures.push(format!("{}: {} non-300, {} slider breaks, e.g. {:?}", path.file_name().unwrap().to_string_lossy(), sim.results.iter().filter(|x| x.judgement != Judgement::Great).count(), sim.counts.slider_breaks, bad));
+            for ruleset in [crate::analysis::judge::Ruleset::Stable, crate::analysis::judge::Ruleset::Lazer] {
+                let sim = simulate(&p, &r.frames, ruleset);
+                let bad: Vec<_> = sim.results.iter().filter(|x| x.judgement != Judgement::Great).map(|x| (x.index, x.judgement, x.miss_reason)).take(5).collect();
+                let dropped = sim.counts.slider_breaks + sim.counts.tail_misses;
+                if !bad.is_empty() || dropped > 0 || sim.counts.max_combo != p.max_combo {
+                    failures.push(format!(
+                        "{} ({ruleset:?}): {} non-300, {} slider breaks, {} tails dropped, combo {}/{}, e.g. {:?}",
+                        path.file_name().unwrap().to_string_lossy(),
+                        sim.results.iter().filter(|x| x.judgement != Judgement::Great).count(),
+                        sim.counts.slider_breaks,
+                        sim.counts.tail_misses,
+                        sim.counts.max_combo,
+                        p.max_combo,
+                        bad
+                    ));
+                }
             }
         }
         assert!(failures.is_empty(), "checked {checked} maps:\n{}", failures.join("\n"));

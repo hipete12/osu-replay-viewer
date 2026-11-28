@@ -3,7 +3,7 @@
 //! Usage: `cargo run --release --example inspect -- <replay.osr> [beatmap.osu]`
 //! Without a beatmap, the built-in demo map/replay is analysed instead.
 
-use osu_replay_viewer::analysis::{analyse, insights::fmt_time, synth};
+use osu_replay_viewer::analysis::{analyse, fmt_time, synth};
 use osu_replay_viewer::osu::beatmap::{Beatmap, EARLY_VERSION_TIMING_OFFSET, PlayableBeatmap};
 use osu_replay_viewer::osu::mods::{LegacyMods, ModSet};
 use osu_replay_viewer::osu::osr::Replay;
@@ -28,6 +28,26 @@ fn main() -> anyhow::Result<()> {
             std::fs::write(dir.join(format!("{name}.osr")), r.encode()?)?;
         }
         println!("wrote demo.osu, steady.osr, rusher.osr to {}", dir.display());
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("--header") {
+        // Prints only the replay headers (no beatmap needed).
+        for path in &args[1..] {
+            let r = Replay::load(Path::new(path))?;
+            println!("{}", r.summary_line());
+            println!(
+                "  mode={} version={} lazer={} md5={} mods=[{}] rate={} classic={} frames={} online_id={}",
+                r.mode_name(), r.version, r.is_lazer, r.beatmap_md5, r.mods.display(), r.mods.rate, r.mods.classic, r.frames.len(), r.online_id
+            );
+            if let Some(info) = &r.lazer_info {
+                let mods = info.get("mods").map(|m| m.to_string()).unwrap_or_default();
+                println!("  lazer mods: {mods}");
+                let stats = info.get("statistics").map(|m| m.to_string()).unwrap_or_default();
+                println!("  lazer statistics: {stats}");
+                let max = info.get("maximum_statistics").map(|m| m.to_string()).unwrap_or_default();
+                println!("  lazer maximum: {max}");
+            }
+        }
         return Ok(());
     }
     let (beatmap, mut replay) = match (args.first().map(String::as_str), args.get(1)) {
@@ -61,15 +81,16 @@ fn main() -> anyhow::Result<()> {
     let c = a.sim.counts;
     println!("{} — {} [{}]", replay.player, beatmap.display_title(), replay.mods.display());
     println!("replay:    {}/{}/{}/{}  {}x", replay.count_300, replay.count_100, replay.count_50, replay.count_miss, replay.max_combo);
-    println!("simulated: {}/{}/{}/{}  {}x  (slider breaks {}, notelocks {})", c.n300, c.n100, c.n50, c.miss, c.max_combo, c.slider_breaks, c.notelocks);
+    println!("simulated: {}/{}/{}/{}  {}x  (slider breaks {}, notelocks {}, {})", c.n300, c.n100, c.n50, c.miss, c.max_combo, c.slider_breaks, c.notelocks, a.sim.ruleset.label());
+    if let Some(stats) = replay.lazer_info.as_ref().and_then(|i| i.get("statistics")) {
+        let g = |k: &str| stats.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+        println!("lazer:     ticks {} · ends {} · spinner {}+{}", g("large_tick_hit"), g("slider_tail_hit"), g("small_bonus"), g("large_bonus"));
+        println!("simulated: ticks {} · ends {} · spinner {}+{}", c.tick_hits, c.tail_hits, c.bonus_small, c.bonus_large);
+    }
     println!("UR {:.1} · mean {:+.1}ms · aim error {:.1}px · along {:+.1}px", a.timing.ur, a.timing.mean, a.mean_aim_error, a.mean_along);
     println!("\nmistakes:");
     for m in &a.mistakes {
         println!("  {} #{:<4} {:<12} {}", fmt_time(m.time), m.object + 1, m.kind.label(), m.detail);
-    }
-    println!("\ninsights:");
-    for i in &a.insights {
-        println!("  [{:?}] {} — {}", i.severity, i.title, i.detail);
     }
     Ok(())
 }

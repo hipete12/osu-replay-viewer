@@ -2,7 +2,7 @@
 
 use super::app::{App, SessionStatus, Tab};
 use super::theme::{self, with_alpha};
-use crate::analysis::insights::fmt_time;
+use crate::analysis::fmt_time;
 use crate::analysis::stats::rolling_timing;
 use egui::RichText;
 use egui_plot::{Legend, Line, Plot, PlotPoints};
@@ -25,7 +25,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     app.open_dialog();
                 }
             });
-            ui.label(theme::subtle(&p, "Load several replays (yours or others', same map or different) to compare them. Replays of the active map can be shown as ghost cursors in the player."));
             ui.add_space(10.0);
             if app.sessions.is_empty() {
                 ui.label(theme::subtle(&p, "No replays loaded."));
@@ -89,7 +88,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             let ready: Vec<_> = app.sessions.iter().filter(|s| s.ready() && s.analysis.is_some()).collect();
             if ready.len() < 2 {
-                ui.label(theme::subtle(&p, "Load at least two analysed replays to see the comparison charts."));
+                ui.label(theme::subtle(&p, "Load 2+ replays to compare."));
                 return;
             }
             let mut jump = None;
@@ -109,7 +108,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             pu.line(Line::new(format!("{} ({})", s.replay.player, s.replay.mods.display()), PlotPoints::new(pts)).color(s.colour).width(2.0));
                         }
                     });
-                    ui.label(theme::subtle(&p, "% of hits per 2ms bin"));
+                    ui.label(theme::subtle(&p, "% of hits per 2 ms"));
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
                     theme::section_title(ui, &p, "Rolling unstable rate");
@@ -125,7 +124,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     if resp.response.clicked() {
                         jump = resp.inner.map(|c| c.x);
                     }
-                    ui.label(theme::subtle(&p, format!("UR over the previous {window} hits (only meaningful between replays of the same map)")));
+                    ui.label(theme::subtle(&p, format!("rolling {window} hits")));
                 });
             });
             // Per-object comparison for replays of the active map.
@@ -133,8 +132,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if same.len() >= 2 {
                 ui.add_space(10.0);
                 theme::card(&p).show(ui, |ui| {
-                    theme::section_title(ui, &p, "Same map: hit error per note");
-                    ui.label(theme::subtle(&p, "Each line is one replay's timing on every note of the active map. Where the lines split apart, the players handled that part differently."));
+                    theme::section_title(ui, &p, "Hit error per note");
                     let resp = Plot::new("cmp-objects").height(260.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         for s in &same {
                             let a = s.analysis.as_ref().unwrap();

@@ -22,7 +22,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     egui::Panel::left("settings-nav").exact_size(210.0).resizable(false).frame(egui::Frame::new().fill(p.background6).inner_margin(egui::Margin::symmetric(10, 16))).show(ui, |ui| {
         ui.label(RichText::new("settings").font(theme::bold(24.0)).color(p.content1));
-        ui.label(theme::subtle(&p, "change the way the viewer behaves"));
         ui.add_space(14.0);
         for (i, (icon, name)) in SECTIONS.iter().enumerate() {
             let active = app.settings_section == i;
@@ -77,12 +76,10 @@ fn group(ui: &mut egui::Ui, p: &Palette, title: &str, add: impl FnOnce(&mut egui
 }
 
 fn row(ui: &mut egui::Ui, p: &Palette, label: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
-    ui.vertical(|ui| {
-        ui.label(RichText::new(label).font(theme::medium(14.0)).color(p.content1));
-        if !hint.is_empty() {
-            ui.label(theme::subtle(p, hint));
-        }
-    });
+    let l = ui.label(RichText::new(label).font(theme::medium(14.0)).color(p.content1));
+    if !hint.is_empty() {
+        l.on_hover_text(hint);
+    }
     ui.horizontal_top(control);
     ui.end_row();
 }
@@ -124,7 +121,6 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         });
     });
     ui.label(RichText::new("VISIBLE PANELS").font(theme::bold(13.0)).color(p.light3));
-    ui.label(theme::subtle(&p, "Toggle and reorder the live analysis panels on the main tab"));
     ui.add_space(2.0);
     let s = &mut app.settings;
     theme::card(&p).show(ui, |ui| {
@@ -133,7 +129,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         for kind in PanelKind::ALL {
             let mut on = s.panels.contains(&kind);
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut on, RichText::new(kind.title()).font(theme::medium(14.0))).changed() {
+                if ui.checkbox(&mut on, RichText::new(kind.title()).font(theme::medium(14.0))).on_hover_text(kind.description()).changed() {
                     if on {
                         s.panels.push(kind);
                     } else {
@@ -143,7 +139,6 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
                 if on && s.panels.first() != Some(&kind) && ui.small_button("▲").on_hover_text("Move up").clicked() {
                     move_up = Some(kind);
                 }
-                ui.label(theme::subtle(&p, kind.description()));
             });
         }
         if let Some(k) = move_up {
@@ -321,7 +316,6 @@ fn beatmaps(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         });
-        ui.label(theme::subtle(&p, "You can also drag .osz archives or .osu files onto the window at any time."));
     });
     if rescan {
         app.library.scan(app.settings.songs_folders.clone(), app.settings.lazer_folder.clone());
@@ -355,14 +349,10 @@ fn online(app: &mut App, ui: &mut egui::Ui) {
         };
         ui.label(RichText::new(text).color(col));
         ui.label(format!(
-            "This session: {} network requests, {} served from cache · cache size {:.1} MB",
+            "{} requests · {} cached · {:.1} MB",
             stats.network_requests.load(Ordering::Relaxed),
             stats.cache_hits.load(Ordering::Relaxed),
             ApiClient::cache_size_bytes() as f64 / 1_048_576.0
-        ));
-        ui.label(theme::subtle(
-            &p,
-            "Requests go through one queue at most once every 1.1s (at most 50/min, below the documented limit of 60/min). Every response is cached on disk and reused, so a map or player is looked up once rather than every time.",
         ));
         if ui.button("Clear API cache").clicked() {
             let _ = ApiClient::clear_cache();
@@ -389,7 +379,7 @@ fn about(p: &Palette, ui: &mut egui::Ui) {
         ui.label(RichText::new(format!("osu! replay viewer v{}", env!("CARGO_PKG_VERSION"))).font(theme::bold(16.0)).color(p.content1));
         ui.label("Replays are re-simulated with osu!stable judgement rules (hit windows, notelock, slider follow area, legacy slider end) to explain every hit and miss.");
         ui.add_space(6.0);
-        ui.label(theme::subtle(p, "Not affiliated with ppy Pty Ltd. \"osu!\" is a trademark of ppy Pty Ltd. Visual style inspired by osu!lazer (MIT). Bundled font: Inter (SIL Open Font License)."));
+        ui.label(theme::subtle(p, "Not affiliated with ppy Pty Ltd. Font: Inter (OFL)."));
         let _ = with_alpha(p.light1, 1.0);
     });
 }

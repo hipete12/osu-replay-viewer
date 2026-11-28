@@ -133,7 +133,7 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(ui.available_height() * 0.22);
         ui.label(RichText::new("osu! replay viewer").font(theme::bold(40.0)).color(p.content1));
         ui.add_space(6.0);
-        ui.label(RichText::new("Drop .osr replays here (plus .osz/.osu beatmaps if needed) to analyse them.").font(theme::regular(16.0)).color(p.light2));
+        ui.label(RichText::new("Drop .osr / .osz / .osu").font(theme::regular(16.0)).color(p.light2));
         ui.add_space(20.0);
         ui.horizontal(|ui| {
             let w = 330.0;
@@ -145,13 +145,6 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
                 app.load_demo();
             }
         });
-        ui.add_space(24.0);
-        let hint = if app.library.is_empty() {
-            "Tip: add your osu! Songs folder in settings so beatmaps and music are found automatically."
-        } else {
-            "Beatmaps are found automatically from your indexed Songs folders."
-        };
-        ui.label(theme::subtle(&p, hint));
     });
 }
 
@@ -170,10 +163,10 @@ fn status_screen(app: &mut App, ui: &mut egui::Ui) {
             ui.label(theme::subtle(&p, summary));
             ui.add_space(10.0);
             let (text, colour, busy) = match &status {
-                SessionStatus::FindingBeatmap => ("Looking for the beatmap…".to_string(), p.content2, true),
-                SessionStatus::LookingUpOnline => ("Looking up the beatmap on osu.ppy.sh…".to_string(), p.content2, true),
-                SessionStatus::Downloading => ("Downloading the .osu file…".to_string(), p.content2, true),
-                SessionStatus::Analysing => ("Simulating judgements and analysing…".to_string(), p.content2, true),
+                SessionStatus::FindingBeatmap => ("Finding beatmap…".to_string(), p.content2, true),
+                SessionStatus::LookingUpOnline => ("Looking up on osu.ppy.sh…".to_string(), p.content2, true),
+                SessionStatus::Downloading => ("Downloading .osu…".to_string(), p.content2, true),
+                SessionStatus::Analysing => ("Analysing…".to_string(), p.content2, true),
                 SessionStatus::NeedBeatmap(m) => (m.clone(), theme::YELLOW, false),
                 SessionStatus::Unsupported(m) => (m.clone(), theme::YELLOW, false),
                 SessionStatus::Failed(m) => (format!("Something went wrong: {m}"), theme::RED_LIGHT, false),

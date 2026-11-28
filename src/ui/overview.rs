@@ -1,12 +1,12 @@
-//! "overview" tab: whole-replay summary, charts, tables and insights.
+//! "overview" tab: whole-replay summary, charts and tables.
 
 use super::app::{App, SessionStatus, Tab};
 use super::panels::snap_label;
 use super::theme::{self, Palette, with_alpha};
 use crate::analysis::Analysis;
-use crate::analysis::insights::fmt_time;
+use crate::analysis::fmt_time;
 use crate::analysis::judge::{Judgement, MissReason};
-use crate::analysis::stats::{BucketStats, MistakeKind, Severity, TimingStats, rolling_timing};
+use crate::analysis::stats::{BucketStats, MistakeKind, TimingStats, rolling_timing};
 use crate::osu::beatmap::ObjectKind;
 use egui::{Color32, RichText, vec2};
 use egui_plot::{Bar, BarChart, HLine, Legend, Line, Plot, PlotPoints, Points, VLine};
@@ -19,11 +19,11 @@ pub struct OverviewState {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let Some(s) = app.active_session() else {
-        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "Open a replay to see its overview")));
+        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "No replay")));
         return;
     };
     if s.status != SessionStatus::Ready {
-        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "This replay isn't ready yet. See the main tab.")));
+        ui.centered_and_justified(|ui| ui.label(theme::subtle(&p, "Not ready")));
         return;
     }
     let (Some(map), Some(a), Some(beatmap)) = (s.map.clone(), s.analysis.clone(), s.beatmap.clone()) else { return };
@@ -44,8 +44,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(12.0);
             stat_tiles(ui, &p, &a, &replay, &map);
             ui.add_space(12.0);
-            insights(ui, &p, &a, &mut jump);
-            ui.add_space(12.0);
 
             let rate = replay.mods.rate;
             let d = map.difficulty;
@@ -53,7 +51,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
                     theme::section_title(ui, &p, "Hit errors over time");
-                    ui.label(theme::subtle(&p, "Each dot is a hit (negative = early). Lines show the rolling mean and the hit windows. Click to jump there."));
                     let rolling = rolling_timing(&a.hits, app.settings.rolling_window);
                     let resp = Plot::new("errors-time").height(240.0).allow_scroll(false).legend(Legend::default()).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         for (w, c) in [(d.window_50, theme::YELLOW), (d.window_100, theme::GREEN_LIGHT), (d.window_300, theme::BLUE)] {
@@ -139,7 +136,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 theme::card(&p).show(&mut cols[1], |ui| {
                     theme::section_title(ui, &p, "Health");
                     if replay.life_bar.is_empty() {
-                        ui.label(theme::subtle(&p, "This replay has no life bar data."));
+                        ui.label(theme::subtle(&p, "No life bar data"));
                     } else {
                         Plot::new("hp").height(200.0).allow_scroll(false).include_y(0.0).include_y(100.0).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                             let hp: Vec<[f64; 2]> = replay.life_bar.iter().map(|l| [l.time, l.hp as f64 * 100.0]).collect();
@@ -153,7 +150,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
                     theme::section_title(ui, &p, "Where your hits land");
-                    ui.label(theme::subtle(&p, format!("All hits relative to the circle centre (osu!px). Mean offset ({:+.1}, {:+.1})px, avg distance {:.1}px.", a.mean_offset.x, a.mean_offset.y, a.mean_aim_error)));
+                    ui.label(theme::subtle(&p, format!("mean ({:+.1}, {:+.1}) px · avg {:.1} px", a.mean_offset.x, a.mean_offset.y, a.mean_aim_error)));
                     let r = d.radius as f64;
                     Plot::new("aim-scatter").height(280.0).data_aspect(1.0).allow_scroll(false).include_x(-r * 1.3).include_x(r * 1.3).include_y(-r * 1.3).include_y(r * 1.3).show(ui, |pu| {
                         let circle: Vec<[f64; 2]> = (0..=72).map(|i| {
@@ -171,7 +168,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
                     theme::section_title(ui, &p, "Overshoot vs jump distance");
-                    ui.label(theme::subtle(&p, format!("Offset along the direction of travel (+ = past the centre). Overall: {:+.1}px along, {:+.1}px across.", a.mean_along, a.mean_perp)));
+                    ui.label(theme::subtle(&p, format!("{:+.1} px along · {:+.1} px across", a.mean_along, a.mean_perp)));
                     Plot::new("overshoot").height(280.0).allow_scroll(false).show(ui, |pu| {
                         let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.along != 0.0).map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
                         pu.points(Points::new("hits", PlotPoints::new(pts)).color(with_alpha(theme::BLUE, 0.6)).radius(2.0));
@@ -195,7 +192,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
                 theme::card(&p).show(&mut cols[1], |ui| {
                     theme::section_title(ui, &p, "Taps per second");
-                    ui.label(theme::subtle(&p, format!("Peak {:.0} taps/s (≈ {:.0} BPM streaming)", a.keys.max_kps, a.keys.max_kps * 15.0)));
+                    ui.label(theme::subtle(&p, format!("peak {:.0} taps/s (≈ {:.0} BPM)", a.keys.max_kps, a.keys.max_kps * 15.0)));
                     Plot::new("kps").height(180.0).allow_scroll(false).x_axis_formatter(|m, _| fmt_time(m.value)).show(ui, |pu| {
                         let pts: Vec<[f64; 2]> = a.keys.kps.iter().map(|&(t, v)| [t, v]).collect();
                         pu.line(Line::new("taps/s", PlotPoints::new(pts)).color(theme::PINK).fill(0.0).fill_alpha(0.2));
@@ -398,43 +395,6 @@ fn stat_tiles(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu:
     });
 }
 
-fn insights(ui: &mut egui::Ui, p: &Palette, a: &Analysis, jump: &mut Option<f64>) {
-    theme::card(p).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        theme::section_title(ui, p, "What to work on");
-        ui.add_space(4.0);
-        for ins in &a.insights {
-            let (icon, col) = match ins.severity {
-                Severity::Warning => ("⚠", theme::YELLOW),
-                Severity::Info => ("ℹ", theme::BLUE),
-                Severity::Good => ("✔", theme::GREEN_LIGHT),
-            };
-            egui::Frame::new().fill(p.background5).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon).font(theme::bold(16.0)).color(col));
-                    ui.label(RichText::new(&ins.title).font(theme::semibold(14.5)).color(p.content1));
-                });
-                ui.label(RichText::new(&ins.detail).color(p.light1));
-                if !ins.times.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::subtle(p, "Jump to:"));
-                        for &t in ins.times.iter().take(12) {
-                            if ui.small_button(fmt_time(t)).clicked() {
-                                *jump = Some(t);
-                            }
-                        }
-                        if ins.times.len() > 12 {
-                            ui.label(theme::subtle(p, format!("+{} more", ins.times.len() - 12)));
-                        }
-                    });
-                }
-            });
-            ui.add_space(4.0);
-        }
-    });
-}
-
 fn bucket_table(ui: &mut egui::Ui, p: &Palette, title: &str, id: &str, buckets: &[BucketStats]) {
     theme::section_title(ui, p, title);
     egui::Grid::new(id).striped(true).num_columns(6).spacing([12.0, 4.0]).show(ui, |ui| {
@@ -478,11 +438,11 @@ fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
     });
     ui.add_space(6.0);
     if let Some(alt) = k.stream_alternation {
-        ui.label(format!("Alternation in streams: {:.0}%", alt * 100.0));
+        ui.label(format!("Stream alternation {:.0}%", alt * 100.0));
     }
     if !k.stream_rhythm_errors.is_empty() {
         let s = TimingStats::from_errors(&k.stream_rhythm_errors);
-        ui.label(format!("Stream tap interval vs map: {:+.1}ms on average (σ {:.1}ms)", s.mean, s.stddev));
+        ui.label(format!("Stream interval vs map {:+.1} ms (σ {:.1})", s.mean, s.stddev));
     }
     // Hold duration histogram (circles).
     let holds: Vec<f64> = k.holds.iter().flatten().copied().filter(|h| *h < 400.0).collect();
@@ -492,36 +452,46 @@ fn keys_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
             bins[((h / 10.0) as usize).min(39)] += 1;
         }
         let bars: Vec<Bar> = bins.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * 10.0 + 5.0, c as f64).width(9.0).fill(theme::PURPLE)).collect();
-        ui.label(theme::subtle(p, "Key hold durations (ms)"));
+        ui.label(theme::subtle(p, "Hold duration (ms)"));
         Plot::new("holds").height(110.0).allow_scroll(false).allow_drag(false).allow_zoom(false).show(ui, |pu| pu.bar_chart(BarChart::new("holds", bars)));
     }
 }
 
 fn sim_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu::osr::Replay, map: &crate::osu::beatmap::PlayableBeatmap) {
-    theme::section_title(ui, p, "Replay vs. re-simulation");
-    ui.label(theme::subtle(p, "Judgements are recomputed from the raw input with osu!stable rules so the app can explain each one. Small differences can happen with lazer replays or edge cases."));
+    theme::section_title(ui, p, &format!("Replay vs. simulation ({})", a.sim.ruleset.label()));
     let c = a.sim.counts;
+    let lazer_stat = |key: &str| -> Option<u32> { replay.lazer_info.as_ref()?.get("statistics")?.get(key).map(|v| v.as_u64().unwrap_or(0) as u32) };
+    let mut rows = vec![
+        ("300", Some(replay.count_300 as u32), c.n300, theme::BLUE),
+        ("100", Some(replay.count_100 as u32), c.n100, theme::GREEN_LIGHT),
+        ("50", Some(replay.count_50 as u32), c.n50, theme::YELLOW),
+        ("Miss", Some(replay.count_miss as u32), c.miss, theme::RED_LIGHT),
+        ("Max combo", Some(replay.max_combo as u32), c.max_combo, theme::PINK),
+    ];
+    if replay.lazer_info.is_some() {
+        // Missing keys mean zero in lazer's statistics.
+        let stat = |k: &str| lazer_stat(k).or(Some(0));
+        rows.push(("Ticks", stat("large_tick_hit"), c.tick_hits, p.content2));
+        rows.push(("Slider ends", stat("slider_tail_hit"), c.tail_hits, p.content2));
+        rows.push(("Spinner ticks", stat("small_bonus"), c.bonus_small, p.content2));
+        rows.push(("Spinner bonus", stat("large_bonus"), c.bonus_large, p.content2));
+    }
     egui::Grid::new("simcheck").striped(true).num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
         ui.label("");
         ui.label(RichText::new("Replay").font(theme::semibold(12.0)).color(p.light3));
         ui.label(RichText::new("Simulated").font(theme::semibold(12.0)).color(p.light3));
         ui.end_row();
-        for (name, rv, sv, col) in [
-            ("300", replay.count_300 as u32, c.n300, theme::BLUE),
-            ("100", replay.count_100 as u32, c.n100, theme::GREEN_LIGHT),
-            ("50", replay.count_50 as u32, c.n50, theme::YELLOW),
-            ("Miss", replay.count_miss as u32, c.miss, theme::RED_LIGHT),
-            ("Max combo", replay.max_combo as u32, c.max_combo, theme::PINK),
-        ] {
+        for (name, rv, sv, col) in rows {
+            let rv = rv.unwrap_or(0);
             ui.label(RichText::new(name).color(col));
             ui.label(rv.to_string());
             ui.label(RichText::new(sv.to_string()).color(if rv == sv { p.content1 } else { theme::YELLOW }));
             ui.end_row();
         }
     });
-    ui.label(if a.sim_matches_replay { RichText::new("✔ Simulation matches the replay").color(theme::GREEN_LIGHT) } else { RichText::new("≈ Simulation differs slightly").color(theme::YELLOW) });
+    ui.label(if a.sim_matches_replay { RichText::new("✔ matches").color(theme::GREEN_LIGHT) } else { RichText::new("≈ differs").color(theme::YELLOW) });
     let d = map.difficulty;
-    ui.label(theme::subtle(p, format!("Hit windows: ±{:.1} / ±{:.1} / ±{:.1}ms · circle radius {:.1}px · approach {:.0}ms", d.window_300, d.window_100, d.window_50, d.radius, d.preempt)));
+    ui.label(theme::subtle(p, format!("±{:.1} / ±{:.1} / ±{:.1} ms · r {:.1} px · preempt {:.0} ms", d.window_300, d.window_100, d.window_50, d.radius, d.preempt)));
 }
 
 fn mistakes_table(ui: &mut egui::Ui, p: &Palette, a: &Analysis, map: &crate::osu::beatmap::PlayableBeatmap, state: &mut OverviewState, jump: &mut Option<f64>) {

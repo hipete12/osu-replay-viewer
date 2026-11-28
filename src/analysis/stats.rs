@@ -215,22 +215,6 @@ pub struct Mistake {
     pub pattern: Pattern,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Severity {
-    Good,
-    Info,
-    Warning,
-}
-
-#[derive(Clone, Debug)]
-pub struct Insight {
-    pub severity: Severity,
-    pub title: String,
-    pub detail: String,
-    /// Times worth jumping to in the player.
-    pub times: Vec<f64>,
-}
-
 #[derive(Clone, Debug)]
 pub struct Analysis {
     pub sim: Simulation,
@@ -246,7 +230,6 @@ pub struct Analysis {
     pub cursor: CursorStats,
     pub sections: Vec<SectionStats>,
     pub mistakes: Vec<Mistake>,
-    pub insights: Vec<Insight>,
     /// (time, accuracy so far)
     pub accuracy_timeline: Vec<(f64, f64)>,
     /// (time, combo)
@@ -349,7 +332,7 @@ fn arrival_lead(frames: &[ReplayFrame], centre: Vec2, radius: f32, hit_time: f64
 
 pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Analysis {
     let frames = &replay.frames;
-    let sim = simulate(map, frames);
+    let sim = simulate(map, frames, super::judge::Ruleset::for_replay(replay));
     let contexts = object_contexts(beatmap, map);
     let d = map.difficulty;
     let objs = &map.objects;
@@ -572,12 +555,13 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
         let pattern = contexts[res.index].pattern;
         let detail = match (&res.miss_reason, res.hit) {
             (Some(MissReason::Aim { distance_from_edge, time_error }), _) => {
-                format!("Aim miss: clicked {:.0}px outside the circle ({:+.0}ms)", distance_from_edge, time_error)
+                format!("Aim: {:.0} px outside ({:+.0} ms)", distance_from_edge, time_error)
             }
-            (Some(MissReason::TooEarly { time_error }), _) => format!("Clicked {:.0}ms early (outside the 50 window)", -time_error),
-            (Some(MissReason::Notelock { blocking_object }), _) => format!("Notelocked by object #{}", blocking_object + 1),
+            (Some(MissReason::TooEarly { time_error }), _) => format!("Too early: {:.0} ms", -time_error),
+            (Some(MissReason::Notelock { blocking_object }), _) => format!("Notelocked by #{}", blocking_object + 1),
+            (Some(MissReason::Skipped { by }), _) => format!("Skipped: #{} hit first", by + 1),
             (Some(reason), _) => reason.label().to_string(),
-            (None, Some(h)) => format!("{:+.1}ms, {:.0}px from centre", h.error, h.offset.length()),
+            (None, Some(h)) => format!("{:+.1} ms · {:.0} px", h.error, h.offset.length()),
             (None, None) => String::new(),
         };
         let kind = match res.judgement {
@@ -642,7 +626,7 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
         && sim.counts.n50 == replay.count_50 as u32
         && sim.counts.miss == replay.count_miss as u32;
 
-    let mut analysis = Analysis {
+    Analysis {
         sim,
         contexts,
         hits,
@@ -655,7 +639,6 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
         cursor,
         sections,
         mistakes,
-        insights: Vec::new(),
         accuracy_timeline,
         combo_timeline,
         mean_offset,
@@ -664,9 +647,7 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
         mean_aim_error,
         mean_arrival_lead,
         sim_matches_replay,
-    };
-    analysis.insights = super::insights::generate(&analysis, map, replay);
-    analysis
+    }
 }
 
 /// Rolling mean / UR over the previous `window` hits, evaluated at every hit.
