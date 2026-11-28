@@ -184,7 +184,9 @@ Developer helpers:
 
 ## Accuracy notes
 
-- The simulation follows osu!stable rules, which also apply to lazer replays using the Classic mod. Lazer replays without Classic use different slider and notelock rules, so small differences are expected. The Overview tab compares the re-simulated counts with the replay's own.
+- Each replay is re-judged with the rules it was played under: osu!stable rules for stable replays and lazer replays with the Classic mod, lazer's own rules (slider head accuracy, start-time note lock, slider end leniency, spinner bonus) otherwise. The Overview tab compares the re-simulated counts with the replay's own.
+- On a test set of 10 real lazer replays (about 11,000 objects), all 10 match the recorded 300/100/50/miss counts and 9 match max combo. 8 also match ticks, slider ends and spinner bonus exactly; the other two are off by 2 slider ends (and 1 tick). Those last few can't be settled from a replay: it stores frame times rounded to 1 ms and cursor movement at 60 Hz, while the game judged at its full frame rate.
+- `cargo run --release --example inspect -- --batch <folder>` prints this comparison for every replay in a folder.
 - Only osu!standard replays are supported. Taiko, catch and mania replays are detected and reported.
 
 ## Roadmap
