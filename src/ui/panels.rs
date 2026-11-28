@@ -697,6 +697,13 @@ fn slider_spinner(ui: &mut egui::Ui, ctx: &PanelCtx, ch: &Chart) {
                 o.duration()
             ),
         ));
+        if let Some(m) = ctx.analysis.sliders.get(i) {
+            let left = m.left_early.map(|l| format!("left {l:.0} ms early · ")).unwrap_or_default();
+            ui.label(theme::subtle(
+                p,
+                format!("{left}ball distance {:.0} px avg / {:.0} max · {:.0} px/s", m.mean_ball_distance, m.max_ball_distance, m.speed * 1000.0),
+            ));
+        }
     } else if let Some(sp) = &res.spinner {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 120.0), Sense::hover());
         let painter = ui.painter_at(rect);

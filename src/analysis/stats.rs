@@ -246,6 +246,7 @@ pub struct Analysis {
     pub pp: crate::difficulty::performance::Performance,
     /// pp with misses, dropped slider ends and tick misses turned into hits and full combo.
     pub pp_fc: crate::difficulty::performance::Performance,
+    pub sliders: super::technique::SliderTechnique,
 }
 
 pub fn object_contexts(beatmap: &Beatmap, map: &PlayableBeatmap) -> Vec<ObjectContext> {
@@ -636,7 +637,10 @@ pub fn analyse(beatmap: &Beatmap, map: &PlayableBeatmap, replay: &Replay) -> Ana
     let pp = crate::difficulty::performance::calculate(&difficulty.attributes, &play, &replay.mods, &map.difficulty);
     let pp_fc = crate::difficulty::performance::calculate(&difficulty.attributes, &fc, &replay.mods, &map.difficulty);
 
+    let sliders = super::technique::sliders(map, &sim, frames);
+
     Analysis {
+        sliders,
         difficulty,
         pp,
         pp_fc,

@@ -4,6 +4,7 @@ pub mod judge;
 pub mod offset;
 pub mod stats;
 pub mod synth;
+pub mod technique;
 
 pub use stats::{Analysis, analyse};
 

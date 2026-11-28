@@ -361,6 +361,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
             ui.add_space(10.0);
+            // ---------- Technique ----------
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| slider_card(ui, &p, &a, map.difficulty.radius, &mut app.settings.chart_styles));
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    ui.set_min_height(1.0);
+                });
+            });
+            ui.add_space(10.0);
             // ---------- Tables ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
@@ -556,6 +564,51 @@ fn stat_tiles(ui: &mut egui::Ui, p: &Palette, a: &Analysis, replay: &crate::osu:
         theme::stat_tile(ui, p, "Cursor lead", &lead, p.content1, "Average time your cursor was already on the note before you clicked");
         let hz = if a.cursor.median_frame_interval > 0.0 { 1000.0 / a.cursor.median_frame_interval } else { 0.0 };
         theme::stat_tile(ui, p, "Replay frames", &format!("{:.0} Hz", hz), p.content1, &format!("{} frames, median interval {:.1}ms", replay.frames.len(), a.cursor.median_frame_interval));
+    });
+}
+
+fn slider_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, radius: f32, styles: &mut std::collections::BTreeMap<String, crate::settings::ChartStyle>) {
+    let st = &a.sliders;
+    let def = ChartDef::new("overview.slider-leave", "Slider technique", 130.0).bars("left early", theme::BLUE, 0.9).marker("36 ms", with_alpha(theme::YELLOW, 0.6), 1.0);
+    let ch = chart_style::title(ui, p, styles, def);
+    if st.sliders.is_empty() {
+        ui.label(theme::subtle(p, "No sliders"));
+        return;
+    }
+    let pct = |m: u32, t: u32| if t > 0 { format!("{m}/{t} ({:.0}%)", m as f64 / t as f64 * 100.0) } else { "–".into() };
+    egui::Grid::new("slider-tech").num_columns(2).spacing([16.0, 3.0]).show(ui, |ui| {
+        let row = |ui: &mut egui::Ui, k: &str, v: String, tip: &str| {
+            ui.label(RichText::new(k).color(p.light2)).on_hover_text(tip);
+            ui.label(RichText::new(v).color(p.content1));
+            ui.end_row();
+        };
+        row(ui, "Followed to the end", st.share_to_end().map(|v| format!("{:.0}%", v * 100.0)).unwrap_or("–".into()), "Sliders (head hit) tracked until their end");
+        row(ui, "Left early (median)", st.median_left_early().map(|v| format!("{v:.0} ms")).unwrap_or("–".into()), "Of the other sliders: time between the cursor last following the ball and the slider end");
+        row(ui, "Left > 36 ms early", st.share_left_early(36.0).map(|v| format!("{:.0}%", v * 100.0)).unwrap_or("–".into()), "36 ms is lazer's slider end leniency");
+        row(
+            ui,
+            "Ball distance (long)",
+            st.long_ball_distance().map(|v| format!("{v:.0} px ({:.0}% of radius)", v / radius * 100.0)).unwrap_or("–".into()),
+            "Average cursor-to-ball distance while following long sliders (corner cutting)",
+        );
+        let (fm, ft) = st.tick_drops(true);
+        let (om, ot) = st.tick_drops(false);
+        row(ui, "Tick drops, fastest 25%", pct(fm, ft), &format!("Missed ticks and repeats on sliders moving at {:.0} px/s or faster", st.fast_speed() * 1000.0));
+        row(ui, "Tick drops, other", pct(om, ot), "Missed ticks and repeats on the other sliders");
+    });
+    // Histogram of how early sliders were left (10 ms bins up to 200 ms), without the ones followed to the end.
+    let mut bins = [0u32; 21];
+    for v in st.sliders.iter().filter_map(|s| s.left_early).filter(|&v| v > 0.5) {
+        bins[((v / 10.0) as usize).min(20)] += 1;
+    }
+    let bars: Vec<Bar> = bins.iter().enumerate().map(|(i, &c)| Bar::new(i as f64 * 10.0 + 5.0, c as f64).width(10.0 * ch.size("left early") as f64).fill(ch.colour("left early"))).collect();
+    ch.plot("slider-leave").allow_scroll(false).allow_drag(false).allow_zoom(false).x_axis_formatter(|m, _| format!("{:.0} ms", m.value)).show(ui, |pu| {
+        if ch.shown("left early") {
+            pu.bar_chart(BarChart::new("left early", bars));
+        }
+        if ch.shown("36 ms") {
+            pu.vline(VLine::new("36 ms", 36.0).color(ch.colour("36 ms")).width(ch.size("36 ms")));
+        }
     });
 }
 
