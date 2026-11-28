@@ -367,6 +367,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 theme::card(&p).show(&mut cols[1], |ui| reaction_card(ui, &p, &a, &mut app.settings.chart_styles, &mut jump));
             });
             ui.add_space(10.0);
+            ui.columns(2, |cols| {
+                theme::card(&p).show(&mut cols[0], |ui| rhythm_card(ui, &p, &a));
+                theme::card(&p).show(&mut cols[1], |ui| {
+                    ui.set_min_height(1.0);
+                });
+            });
+            ui.add_space(10.0);
             // ---------- Tables ----------
             ui.columns(2, |cols| {
                 theme::card(&p).show(&mut cols[0], |ui| {
@@ -657,6 +664,40 @@ fn reaction_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis, styles: &mut std:
         }
         if ch.shown("hit time") {
             pu.vline(VLine::new("hit time", r.preempt).color(ch.colour("hit time")).width(ch.size("hit time")));
+        }
+    });
+}
+
+fn rhythm_card(ui: &mut egui::Ui, p: &Palette, a: &Analysis) {
+    theme::section_title(ui, p, "Rhythm changes");
+    if a.rhythm.is_empty() {
+        ui.label(theme::subtle(p, "–"));
+        return;
+    }
+    let steady = a.rhythm.iter().find(|r| r.kind == crate::analysis::technique::Transition::Steady).map(|r| r.timing.mean);
+    egui::Grid::new("rhythm-grid").striped(true).num_columns(6).spacing([14.0, 4.0]).show(ui, |ui| {
+        for (h, tip) in [("", ""), ("Notes", ""), ("Mean", "Mean hit error (negative = early)"), ("vs. steady", "Mean minus the steady-rhythm mean (negative = rushing)"), ("UR", ""), ("Early / late", "")] {
+            ui.label(RichText::new(h).font(theme::semibold(12.0)).color(p.light3)).on_hover_text(tip);
+        }
+        ui.end_row();
+        for r in &a.rhythm {
+            let t = &r.timing;
+            ui.label(RichText::new(r.kind.label()).color(p.content1)).on_hover_text(r.kind.description());
+            ui.label(t.count.to_string());
+            ui.label(format!("{:+.1} ms", t.mean));
+            match steady.filter(|_| r.kind != crate::analysis::technique::Transition::Steady) {
+                Some(s) => {
+                    let d = t.mean - s;
+                    let col = if d.abs() >= 5.0 && t.count >= 5 { theme::YELLOW } else { p.content2 };
+                    ui.label(RichText::new(format!("{d:+.1} ms")).color(col));
+                }
+                None => {
+                    ui.label("");
+                }
+            }
+            ui.label(if t.count > 1 { format!("{:.0}", t.ur) } else { "–".into() });
+            ui.label(format!("{} / {}", t.early, t.late));
+            ui.end_row();
         }
     });
 }

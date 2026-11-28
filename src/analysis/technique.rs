@@ -199,3 +199,93 @@ pub fn reaction(map: &PlayableBeatmap, sim: &Simulation, frames: &[ReplayFrame])
     }
     Reaction { samples, preempt: preempt / rate }
 }
+
+// ---------------------------------------------------------------- Rhythm changes
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    Steady,
+    SpeedUp,
+    SlowDown,
+    IntoTriplets,
+    AfterPause,
+    AfterSlider,
+}
+
+impl Transition {
+    pub const ALL: [Transition; 6] = [Transition::Steady, Transition::SpeedUp, Transition::SlowDown, Transition::IntoTriplets, Transition::AfterSlider, Transition::AfterPause];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Transition::Steady => "Steady rhythm",
+            Transition::SpeedUp => "Speed-up",
+            Transition::SlowDown => "Slow-down",
+            Transition::IntoTriplets => "Into triplets",
+            Transition::AfterPause => "After a pause",
+            Transition::AfterSlider => "After a slider",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Transition::Steady => "Same gap as the two notes before (±5%)",
+            Transition::SpeedUp => "Gap at least 20% shorter than the previous one (e.g. 1/2 → 1/4)",
+            Transition::SlowDown => "Gap at least 20% longer than the previous one",
+            Transition::IntoTriplets => "First 1/3, 1/6 or 1/12 note after a non-triplet rhythm",
+            Transition::AfterPause => "Gap of at least a beat, and twice the previous gap",
+            Transition::AfterSlider => "First note after a slider",
+        }
+    }
+}
+
+/// Transition type of each object (None = first objects, spinners or minor changes).
+pub fn transitions(map: &PlayableBeatmap, contexts: &[super::stats::ObjectContext]) -> Vec<Option<Transition>> {
+    let objs = &map.objects;
+    let triplet = |snap: f64| snap > 0.0 && [3.0, 6.0, 12.0].iter().any(|t| (snap - t).abs() < 0.01);
+    (0..objs.len())
+        .map(|i| {
+            if i < 2 || objs[i].kind == ObjectKind::Spinner || objs[i - 1].kind == ObjectKind::Spinner {
+                return None;
+            }
+            let (c, p) = (&contexts[i], &contexts[i - 1]);
+            if !(c.gap.is_finite() && p.gap.is_finite()) || p.gap <= 0.0 {
+                return None;
+            }
+            let beat = if c.bpm > 0.0 { 60_000.0 / c.bpm } else { 500.0 };
+            let ratio = c.gap / p.gap;
+            Some(if c.gap >= beat * 0.99 && ratio >= 2.0 {
+                Transition::AfterPause
+            } else if objs[i - 1].kind == ObjectKind::Slider {
+                Transition::AfterSlider
+            } else if triplet(c.snap) && !triplet(p.snap) {
+                Transition::IntoTriplets
+            } else if ratio <= 0.8 {
+                Transition::SpeedUp
+            } else if ratio >= 1.25 {
+                Transition::SlowDown
+            } else if (ratio - 1.0).abs() <= 0.05 {
+                Transition::Steady
+            } else {
+                return None;
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct RhythmRow {
+    pub kind: Transition,
+    pub timing: super::stats::TimingStats,
+}
+
+/// Hit-error statistics per transition type (rows with no hits are left out).
+pub fn rhythm(map: &PlayableBeatmap, contexts: &[super::stats::ObjectContext], hits: &[super::stats::HitSample]) -> Vec<RhythmRow> {
+    let kinds = transitions(map, contexts);
+    Transition::ALL
+        .iter()
+        .filter_map(|&k| {
+            let errors: Vec<f64> = hits.iter().filter(|h| kinds[h.object] == Some(k)).map(|h| h.error).collect();
+            (!errors.is_empty()).then(|| RhythmRow { kind: k, timing: super::stats::TimingStats::from_errors(&errors) })
+        })
+        .collect()
+}
