@@ -63,15 +63,43 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         };
         painter.line_segment([pos2(x, rect.top() + 2.0), pos2(x, rect.top() + 2.0 + (height - 4.0) * frac)], Stroke::new(if m.kind == MistakeKind::Miss { 2.0 } else { 1.2 }, col));
     }
+    // A/B loop region and handles.
+    let handle_x = |t: Option<f64>| t.map(x_of);
+    if let (Some(xa), Some(xb)) = (handle_x(app.loop_a), handle_x(app.loop_b)) {
+        painter.rect_filled(Rect::from_x_y_ranges(xa..=xb, rect.y_range()), 0.0, with_alpha(p.highlight1, 0.12));
+    }
+    for (x, label) in [(handle_x(app.loop_a), "A"), (handle_x(app.loop_b), "B")] {
+        let Some(x) = x else { continue };
+        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(2.0, p.highlight1));
+        let tab = Rect::from_center_size(pos2(x, rect.top() + 7.0), vec2(14.0, 14.0));
+        painter.rect_filled(tab, 3.0, p.highlight1);
+        painter.text(tab.center(), Align2::CENTER_CENTER, label, theme::bold(10.0), Color32::BLACK);
+    }
+
     // Progress line.
     painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 4.0), pos2(now_x, rect.bottom())), 2.0, p.highlight1);
     painter.line_segment([pos2(now_x, rect.top()), pos2(now_x, rect.bottom())], Stroke::new(2.0, Color32::WHITE));
     painter.circle_filled(pos2(now_x, rect.bottom() - 2.0), 5.0, Color32::WHITE);
 
+    // Dragging near a loop handle moves it; anywhere else seeks.
+    if resp.drag_started()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let near = |t: Option<f64>| t.is_some_and(|t| (x_of(t) - pos.x).abs() < 7.0);
+        app.loop_drag = if near(app.loop_a) { Some(0) } else if near(app.loop_b) { Some(1) } else { None };
+    }
+    if resp.drag_stopped() {
+        app.loop_drag = None;
+    }
     if let Some(pos) = resp.interact_pointer_pos()
-        && (resp.dragged() || resp.clicked()) {
-            app.seek(t_of(pos.x));
+        && (resp.dragged() || resp.clicked())
+    {
+        let t = t_of(pos.x).clamp(start, end);
+        match app.loop_drag {
+            Some(h) => app.set_loop_point(h == 1, t),
+            None => app.seek(t),
         }
+    }
     if let Some(hover) = resp.hover_pos() {
         let ht = t_of(hover.x);
         let near = analysis.mistakes.iter().filter(|m| (x_of(m.time) - hover.x).abs() < 4.0).min_by(|a, b| (a.time - ht).abs().total_cmp(&(b.time - ht).abs()));
@@ -110,6 +138,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if btn(ui, "⏭", "Next mistake (.)") {
             action = Some(KeyAction::NextMistake);
+        }
+        ui.add_space(8.0);
+        let looping = app.ab_loop().is_some();
+        if btn(ui, "A", "Loop start (A)") {
+            action = Some(KeyAction::LoopStart);
+        }
+        if btn(ui, "B", "Loop end (B)") {
+            action = Some(KeyAction::LoopEnd);
+        }
+        let loop_btn = egui::Button::new(RichText::new("🔁").size(15.0).color(if looping { Color32::BLACK } else { p.content1 })).min_size(vec2(32.0, 28.0));
+        let loop_btn = if looping { loop_btn.fill(p.highlight1) } else { loop_btn };
+        if ui.add(loop_btn).on_hover_text(if looping { "Stop looping (L)" } else { "Loop the nearest mistake (L)" }).clicked() {
+            action = Some(KeyAction::LoopMistake);
         }
         if let Some(a) = action {
             app.apply_key_action(a);

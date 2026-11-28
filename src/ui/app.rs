@@ -134,6 +134,11 @@ pub struct App {
     jobs_rx: Receiver<Job>,
     pub toasts: Vec<Toast>,
     last_hitsound_time: f64,
+    /// A/B loop points (map time). The loop is active when both are set.
+    pub loop_a: Option<f64>,
+    pub loop_b: Option<f64>,
+    /// Which loop handle is being dragged on the seek bar (0 = A, 1 = B).
+    pub loop_drag: Option<u8>,
     pub font_error: Option<String>,
     pub main_state: super::main_tab::MainState,
     pub overview_state: super::overview::OverviewState,
@@ -191,6 +196,9 @@ impl App {
             jobs_rx,
             toasts: Vec::new(),
             last_hitsound_time: f64::NEG_INFINITY,
+            loop_a: None,
+            loop_b: None,
+            loop_drag: None,
             font_error,
             main_state: Default::default(),
             overview_state: Default::default(),
@@ -252,12 +260,55 @@ impl App {
         self.last_hitsound_time = self.clock.time;
     }
 
+    /// The active A/B loop, if both points are set.
+    pub fn ab_loop(&self) -> Option<(f64, f64)> {
+        match (self.loop_a, self.loop_b) {
+            (Some(a), Some(b)) if b > a => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    pub fn clear_loop(&mut self) {
+        self.loop_a = None;
+        self.loop_b = None;
+        self.loop_drag = None;
+    }
+
+    /// Sets loop point A (`end == false`) or B at `time`, keeping A before B.
+    pub fn set_loop_point(&mut self, end: bool, time: f64) {
+        if end {
+            self.loop_b = Some(time);
+        } else {
+            self.loop_a = Some(time);
+        }
+        if let (Some(a), Some(b)) = (self.loop_a, self.loop_b)
+            && b < a
+        {
+            self.loop_a = Some(b);
+            self.loop_b = Some(a);
+        }
+    }
+
+    /// Loops around the mistake nearest to the play head (from just before it appears to shortly after).
+    fn loop_nearest_mistake(&mut self) {
+        let Some(s) = self.active_session() else { return };
+        let (Some(an), Some(map)) = (s.analysis.as_ref(), s.map.as_ref()) else { return };
+        let t = self.clock.time;
+        let Some(m) = an.mistakes.iter().min_by(|a, b| (a.time - t).abs().total_cmp(&(b.time - t).abs())) else { return };
+        let (a, b) = (m.time - map.difficulty.preempt - 300.0, m.time + 500.0);
+        self.loop_a = Some(a);
+        self.loop_b = Some(b);
+        self.seek(a);
+        self.clock.playing = true;
+    }
+
     pub fn set_active(&mut self, idx: usize) {
         if idx >= self.sessions.len() {
             return;
         }
         self.active = idx;
         self.clock.playing = false;
+        self.clear_loop();
         let track = self.sessions[idx].track.clone();
         self.audio.set_track(track);
         let start = self.sessions[idx].map.as_ref().map(|m| m.first_time() - 1500.0).unwrap_or(0.0);
@@ -674,9 +725,19 @@ impl App {
     fn update_playback(&mut self) {
         let (_, end) = self.time_range();
         let rate = self.playback_rate();
-        let before = self.clock.time;
+        let mut before = self.clock.time;
+        let was_playing = self.clock.playing;
         self.clock.tick(rate, end);
-        let now = self.clock.time;
+        let mut now = self.clock.time;
+        // A/B loop: jump back to A on reaching B (also when B is the end of the replay).
+        if was_playing
+            && let Some((a, b)) = self.ab_loop()
+            && now >= b
+        {
+            self.seek(a);
+            self.clock.playing = true;
+            (before, now) = (a, a);
+        }
         // Audio follows the replay clock.
         let audio_ms = now - self.settings.music_offset_ms;
         self.audio.sync(audio_ms, self.clock.playing, rate);
@@ -742,6 +803,9 @@ impl App {
             c(Modifiers::NONE, Key::F1, KeyAction::Help);
             c(Modifiers::NONE, Key::Escape, KeyAction::CloseHelp);
             c(Modifiers::NONE, Key::Z, KeyAction::ResetZoom);
+            c(Modifiers::NONE, Key::A, KeyAction::LoopStart);
+            c(Modifiers::NONE, Key::B, KeyAction::LoopEnd);
+            c(Modifiers::NONE, Key::L, KeyAction::LoopMistake);
         });
         for a in actions {
             self.apply_key_action(a);
@@ -822,6 +886,15 @@ impl App {
             KeyAction::Help => self.show_help = !self.show_help,
             KeyAction::CloseHelp => self.show_help = false,
             KeyAction::ResetZoom => self.main_state.reset_view(),
+            KeyAction::LoopStart => self.set_loop_point(false, self.clock.time),
+            KeyAction::LoopEnd => self.set_loop_point(true, self.clock.time),
+            KeyAction::LoopMistake => {
+                if self.ab_loop().is_some() {
+                    self.clear_loop();
+                } else {
+                    self.loop_nearest_mistake();
+                }
+            }
         }
     }
 
@@ -983,6 +1056,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (", / .", "Previous / next mistake"),
     ("[ / ]", "Slower / faster playback"),
     ("Home / End", "Jump to start / end"),
+    ("A / B", "Set loop start / end"),
+    ("L", "Loop the nearest mistake (again: stop looping)"),
     ("Scroll on playfield", "Zoom in/out (drag to pan)"),
     ("Z", "Reset playfield zoom"),
     ("1 – 5", "Switch tabs"),
@@ -1008,6 +1083,9 @@ pub enum KeyAction {
     Help,
     CloseHelp,
     ResetZoom,
+    LoopStart,
+    LoopEnd,
+    LoopMistake,
 }
 
 impl eframe::App for App {
@@ -1084,6 +1162,10 @@ impl App {
                 if let (Some(x), Some(y)) = (x, y) {
                     self.main_state.pan = egui::vec2(x, y);
                 }
+            }
+            if let Some((a, b)) = std::env::var("ORV_LOOP").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+                self.loop_a = Some(a);
+                self.loop_b = Some(b);
             }
             if std::env::var("ORV_GHOSTS").is_ok() {
                 for (i, s) in self.sessions.iter_mut().enumerate() {
