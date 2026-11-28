@@ -15,6 +15,45 @@ use egui_plot::{Bar, BarChart, HLine, Line, PlotPoints, Points, VLine};
 #[derive(Default)]
 pub struct OverviewState {
     pub mistake_filter: Option<MistakeKind>,
+    pub aim_filter: AimFilter,
+}
+
+/// Which hits the aim charts show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AimFilter {
+    #[default]
+    All,
+    Streams,
+    Jumps,
+    SharpAngles,
+    AfterSliders,
+}
+
+impl AimFilter {
+    const ALL: [AimFilter; 5] = [AimFilter::All, AimFilter::Streams, AimFilter::Jumps, AimFilter::SharpAngles, AimFilter::AfterSliders];
+
+    fn label(self) -> &'static str {
+        match self {
+            AimFilter::All => "All notes",
+            AimFilter::Streams => "Streams",
+            AimFilter::Jumps => "Jumps",
+            AimFilter::SharpAngles => "Sharp angles (≤ 60°)",
+            AimFilter::AfterSliders => "After sliders",
+        }
+    }
+
+    fn keep(self, h: &crate::analysis::stats::HitSample, a: &Analysis, map: &crate::osu::beatmap::PlayableBeatmap) -> bool {
+        use crate::analysis::stats::Pattern;
+        let ctx = &a.contexts[h.object];
+        match self {
+            AimFilter::All => true,
+            AimFilter::Streams => matches!(ctx.pattern, Pattern::Stream | Pattern::Burst),
+            AimFilter::Jumps => ctx.pattern == Pattern::Jump,
+            // The angle at the previous note is the turn you make to reach this one.
+            AimFilter::SharpAngles => h.object > 0 && a.contexts[h.object - 1].angle.is_some_and(|ang| ang <= 60.0),
+            AimFilter::AfterSliders => h.object > 0 && map.objects[h.object - 1].kind == ObjectKind::Slider,
+        }
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -235,7 +274,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .points("mean", theme::PINK, 5.0)
                         .line("circle", p.light2, 1.0);
                     let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
-                    ui.label(theme::subtle(&p, format!("mean ({:+.1}, {:+.1}) px · avg {:.1} px", a.mean_offset.x, a.mean_offset.y, a.mean_aim_error)));
+                    let filter = &mut app.overview_state.aim_filter;
+                    let hits: Vec<&crate::analysis::stats::HitSample> = a.hits.iter().filter(|h| filter.keep(h, &a, &map)).collect();
+                    let n = hits.len().max(1) as f32;
+                    let mean = hits.iter().fold(crate::osu::vec2::Vec2::ZERO, |acc, h| acc + h.offset) / n;
+                    let avg = hits.iter().map(|h| h.offset.length()).sum::<f32>() / n;
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("aim-filter").selected_text(filter.label()).show_ui(ui, |ui| {
+                            for f in AimFilter::ALL {
+                                ui.selectable_value(filter, f, f.label());
+                            }
+                        });
+                        ui.label(theme::subtle(&p, format!("{} hits · mean ({:+.1}, {:+.1}) px · avg {:.1} px", hits.len(), mean.x, mean.y, avg)));
+                    });
                     let r = d.radius as f64;
                     ch.plot("aim-scatter").data_aspect(1.0).allow_scroll(false).include_x(-r * 1.3).include_x(r * 1.3).include_y(-r * 1.3).include_y(r * 1.3).show(ui, |pu| {
                         let circle: Vec<[f64; 2]> = (0..=72).map(|i| {
@@ -250,11 +301,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 continue;
                             }
                             // Plot y is up, osu! y is down: flip so it matches the screen.
-                            let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.judgement == j).map(|h| [h.offset.x as f64, -h.offset.y as f64]).collect();
+                            let pts: Vec<[f64; 2]> = hits.iter().filter(|h| h.judgement == j).map(|h| [h.offset.x as f64, -h.offset.y as f64]).collect();
                             pu.points(Points::new(j.label(), PlotPoints::new(pts)).color(ch.colour(j.label())).radius(ch.size(j.label())));
                         }
                         if ch.shown("mean") {
-                            pu.points(Points::new("mean", PlotPoints::new(vec![[a.mean_offset.x as f64, -a.mean_offset.y as f64]])).color(ch.colour("mean")).radius(ch.size("mean")));
+                            pu.points(Points::new("mean", PlotPoints::new(vec![[mean.x as f64, -mean.y as f64]])).color(ch.colour("mean")).radius(ch.size("mean")));
                         }
                     });
                 });
@@ -264,10 +315,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .marker("centre", Color32::WHITE, 1.0)
                         .marker("radius", with_alpha(theme::YELLOW, 0.5), 1.0);
                     let ch = chart_style::title(ui, &p, &mut app.settings.chart_styles, def);
-                    ui.label(theme::subtle(&p, format!("{:+.1} px along · {:+.1} px across", a.mean_along, a.mean_perp)));
+                    let filter = app.overview_state.aim_filter;
+                    let moving: Vec<&crate::analysis::stats::HitSample> = a.hits.iter().filter(|h| h.along != 0.0 && filter.keep(h, &a, &map)).collect();
+                    let n = moving.len().max(1) as f32;
+                    ui.label(theme::subtle(&p, format!("{} · {:+.1} px along · {:+.1} px across", filter.label(), moving.iter().map(|h| h.along).sum::<f32>() / n, moving.iter().map(|h| h.perp).sum::<f32>() / n)));
                     ch.plot("overshoot").allow_scroll(false).show(ui, |pu| {
                         if ch.shown("hits") {
-                            let pts: Vec<[f64; 2]> = a.hits.iter().filter(|h| h.along != 0.0).map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
+                            let pts: Vec<[f64; 2]> = moving.iter().map(|h| [a.contexts[h.object].spacing as f64, h.along as f64]).collect();
                             pu.points(Points::new("hits", PlotPoints::new(pts)).color(ch.colour("hits")).radius(ch.size("hits")));
                         }
                         if ch.shown("centre") {

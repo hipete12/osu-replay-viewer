@@ -201,6 +201,9 @@ fn playfield(app: &mut App, ui: &mut egui::Ui) {
             ui.checkbox(&mut s.show_cursor_path, "");
             ui.add_enabled(s.show_cursor_path, egui::Slider::new(&mut s.cursor_path_future_ms, 0.0..=1000.0).step_by(10.0).suffix(" ms"));
         });
+        row(ui, &p, "Ideal path", "Straight lines between consecutive notes around the play head, to compare with the cursor path", |ui| {
+            ui.checkbox(&mut s.show_ideal_path, "");
+        });
         row(ui, &p, "Replay frame markers", "Draw a dot at every recorded replay frame on the trail (great with frame stepping)", |ui| {
             ui.checkbox(&mut s.show_frame_markers, "");
         });
@@ -496,6 +499,7 @@ fn reset_section(s: &mut Settings, section: usize) {
             s.show_cursor_path = d.show_cursor_path;
             s.cursor_path_future_ms = d.cursor_path_future_ms;
             s.show_frame_markers = d.show_frame_markers;
+            s.show_ideal_path = d.show_ideal_path;
             s.show_click_markers = d.show_click_markers;
             s.show_approach_circles = d.show_approach_circles;
             s.hidden_visuals = d.hidden_visuals;

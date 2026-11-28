@@ -123,6 +123,8 @@ pub struct Settings {
     pub show_cursor_path: bool,
     pub cursor_path_future_ms: f64,
     pub show_frame_markers: bool,
+    /// Straight lines between consecutive notes around the play head (to compare with the cursor path).
+    pub show_ideal_path: bool,
     pub show_approach_circles: bool,
     pub hidden_visuals: bool,
     pub show_background: bool,
@@ -180,6 +182,7 @@ impl Default for Settings {
             show_cursor_path: true,
             cursor_path_future_ms: 0.0,
             show_frame_markers: false,
+            show_ideal_path: false,
             show_approach_circles: true,
             hidden_visuals: true,
             show_background: true,

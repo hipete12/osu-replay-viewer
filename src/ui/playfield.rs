@@ -203,6 +203,26 @@ pub fn draw(painter: &egui::Painter, rect: Rect, view: View, inp: &PlayfieldInpu
         painter.text(sp + vec2(9.0, -9.0), Align2::LEFT_BOTTOM, &g.name, theme::semibold(11.0), with_alpha(g.colour, 0.9));
     }
 
+    // Ideal path: straight lines from each note's end to the next note, for the notes around the play head.
+    if s.show_ideal_path {
+        let window = s.cursor_trail_ms.max(300.0);
+        let objs = &map.objects;
+        let first = objs.partition_point(|o| o.start_time < t - window).max(1);
+        for k in first..objs.len() {
+            let (prev, o) = (&objs[k - 1], &objs[k]);
+            if o.start_time > t + 800.0 {
+                break;
+            }
+            if o.kind == ObjectKind::Spinner || prev.kind == ObjectKind::Spinner {
+                continue;
+            }
+            let (a, b) = (view.p(prev.end_pos), view.p(o.pos));
+            let alpha = if o.start_time <= t { 0.75 } else { 0.4 };
+            let dashes = egui::Shape::dashed_line(&[a, b], Stroke::new(1.5, with_alpha(Color32::WHITE, alpha)), view.s(6.0), view.s(4.0));
+            painter.extend(dashes);
+        }
+    }
+
     // Cursor path into the future.
     if s.show_cursor_path && s.cursor_path_future_ms > 0.0 {
         let a = frames.partition_point(|f| f.time <= t);
