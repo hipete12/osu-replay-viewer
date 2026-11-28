@@ -30,6 +30,9 @@ fn main() -> anyhow::Result<()> {
         println!("wrote demo.osu, steady.osr, rusher.osr to {}", dir.display());
         return Ok(());
     }
+    if let (Some("--batch"), Some(dir)) = (args.first().map(String::as_str), args.get(1)) {
+        return batch(Path::new(dir));
+    }
     if args.first().map(String::as_str) == Some("--header") {
         // Prints only the replay headers (no beatmap needed).
         for path in &args[1..] {
@@ -92,5 +95,130 @@ fn main() -> anyhow::Result<()> {
     for m in &a.mistakes {
         println!("  {} #{:<4} {:<12} {}", fmt_time(m.time), m.object + 1, m.kind.label(), m.detail);
     }
+    Ok(())
+}
+
+/// Every `.osu` under `dir` (and inside `.osz` archives, which are imported into the app's library).
+fn local_beatmaps(dir: &Path, library: &osu_replay_viewer::library::Library) -> std::collections::HashMap<String, std::path::PathBuf> {
+    let mut out = std::collections::HashMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let path = e.path();
+            match path.extension().and_then(|x| x.to_str()).map(str::to_lowercase).as_deref() {
+                _ if path.is_dir() => stack.push(path),
+                Some("osu") => {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        out.insert(Beatmap::md5_of(&bytes), path);
+                    }
+                }
+                Some("osz") => match library.import_osz(&path) {
+                    Ok(imported) => stack.push(imported),
+                    Err(e) => eprintln!("could not import {}: {e:#}", path.display()),
+                },
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Finds the beatmap for `md5`: next to the replays, in the app's index / download cache, or (with API
+/// credentials) from osu.ppy.sh through the app's rate-limited, cached client.
+fn resolve(md5: &str, local: &std::collections::HashMap<String, std::path::PathBuf>, library: &osu_replay_viewer::library::Library, api: &mut Option<osu_replay_viewer::api::ApiClient>) -> Option<std::path::PathBuf> {
+    use osu_replay_viewer::api::{ApiPayload, ApiRequest, OnlineBeatmap};
+    if let Some(p) = local.get(md5) {
+        return Some(p.clone());
+    }
+    if let Some(e) = library.find(md5) {
+        return Some(e.path);
+    }
+    let cached = osu_replay_viewer::library::downloaded_beatmap_path(md5);
+    if cached.is_file() {
+        return Some(cached);
+    }
+    let api = api.as_mut()?;
+    let wait = |api: &mut osu_replay_viewer::api::ApiClient, req: ApiRequest| -> ApiPayload {
+        api.request(req.clone());
+        loop {
+            if let Some(r) = api.poll().into_iter().find(|r| r.request == req) {
+                return r.payload;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let beatmap_id = match wait(api, ApiRequest::BeatmapByChecksum(md5.to_string())) {
+        ApiPayload::Json(j) => OnlineBeatmap::from_json(&j)?.id,
+        ApiPayload::NotFound => {
+            eprintln!("  {md5}: not on osu.ppy.sh");
+            return None;
+        }
+        other => {
+            eprintln!("  {md5}: lookup failed: {other:?}");
+            return None;
+        }
+    };
+    match wait(api, ApiRequest::OsuFile { beatmap_id, md5: md5.to_string() }) {
+        ApiPayload::Bytes(_) => cached.is_file().then_some(cached),
+        other => {
+            eprintln!("  {md5}: download failed: {other:?}");
+            None
+        }
+    }
+}
+
+/// Re-simulates every replay in `dir` and compares the counts with the recorded ones.
+fn batch(dir: &Path) -> anyhow::Result<()> {
+    use osu_replay_viewer::api::ApiClient;
+    let library = osu_replay_viewer::library::Library::load();
+    let local = local_beatmaps(dir, &library);
+    let mut api = ApiClient::has_credentials().then(ApiClient::new);
+    let mut replays: Vec<_> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osr"))).collect();
+    replays.sort();
+    let (mut total, mut exact, mut missing) = (0, 0, 0);
+    println!("{:<44} {:<9} {:>22} {:>22}  {}", "replay", "rules", "recorded 300/100/50/x", "simulated", "combo rec/sim");
+    for path in &replays {
+        let mut replay = Replay::load(path)?;
+        let name: String = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(44).collect();
+        if replay.mode != 0 {
+            println!("{name:<44} (not osu!standard)");
+            continue;
+        }
+        let Some(map_path) = resolve(&replay.beatmap_md5.to_lowercase(), &local, &library, &mut api) else {
+            println!("{name:<44} beatmap {} not found", replay.beatmap_md5);
+            missing += 1;
+            continue;
+        };
+        let beatmap = Beatmap::load(&map_path)?;
+        if beatmap.format_version < 5 {
+            replay.shift_frames(EARLY_VERSION_TIMING_OFFSET);
+        }
+        let map = PlayableBeatmap::new(&beatmap, &replay.mods);
+        let a = analyse(&beatmap, &map, &replay);
+        let c = a.sim.counts;
+        let rec = format!("{}/{}/{}/{}", replay.count_300, replay.count_100, replay.count_50, replay.count_miss);
+        let sim = format!("{}/{}/{}/{}", c.n300, c.n100, c.n50, c.miss);
+        total += 1;
+        let ok = a.sim_matches_replay && c.max_combo == replay.max_combo as u32;
+        exact += ok as u32;
+        let mut extra = String::new();
+        if let Some(stats) = replay.lazer_info.as_ref().and_then(|i| i.get("statistics")) {
+            let g = |k: &str| stats.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+            extra = format!(
+                "  ticks {}/{} ends {}/{} spin {}/{}+{}/{}",
+                g("large_tick_hit"), c.tick_hits, g("slider_tail_hit"), c.tail_hits, g("small_bonus"), c.bonus_small, g("large_bonus"), c.bonus_large
+            );
+        }
+        println!(
+            "{name:<44} {:<9} {rec:>22} {sim:>22}  {}/{}{}{extra}",
+            if a.sim.ruleset == osu_replay_viewer::analysis::judge::Ruleset::Lazer { "lazer" } else { "stable" },
+            replay.max_combo,
+            c.max_combo,
+            if ok { "  ✔" } else { "  ✖" }
+        );
+    }
+    println!("\n{exact}/{total} exact ({missing} without beatmap)");
+    library.save();
     Ok(())
 }
